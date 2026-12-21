@@ -1,0 +1,20 @@
+// Tiny static server for playing the game locally: node serve.ts
+import { createServer } from 'node:http';
+import { readFile } from 'node:fs/promises';
+import { extname, join, normalize } from 'node:path';
+
+const gameDir = join(import.meta.dirname, 'game');
+const types: Record<string, string> = {
+  '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript',
+};
+createServer(async (req, res) => {
+  const path = normalize(decodeURIComponent((req.url ?? '/').split('?')[0]));
+  const file = join(gameDir, path === '/' ? 'index.html' : path);
+  try {
+    const body = await readFile(file);
+    res.writeHead(200, { 'content-type': types[extname(file)] ?? 'application/octet-stream' });
+    res.end(body);
+  } catch {
+    res.writeHead(404); res.end('not found');
+  }
+}).listen(8080, () => console.log('The Ninth Bell at http://localhost:8080'));
