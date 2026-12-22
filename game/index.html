@@ -3,39 +3,19 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>The Midnight Glasshouse — a one-room escape game: 3 locks, a bloom-chart clue in plain sight</title>
-<link rel="icon" href="data:,">
+<title>The Peacock Suite — Wind the Gramophone, the Waltz Sings the Safe Code</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 16 16%27%3E%3Ccircle cx=%278%27 cy=%278%27 r=%277%27 fill=%27%230d3b3e%27/%3E%3Ccircle cx=%278%27 cy=%278%27 r=%273%27 fill=%27%23c9a24b%27/%3E%3C/svg%3E">
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-<main id="stage" aria-label="The Midnight Glasshouse escape room">
-  <canvas id="room-canvas" width="1280" height="720"></canvas>
-
-  <header id="hud-top">
-    <div id="game-title">
-      <h1>🌙 THE MIDNIGHT GLASSHOUSE</h1>
-      <p>1 moonlit room · 3 chained locks · escape before the lamps die</p>
-    </div>
-    <nav id="lock-progress" aria-label="Lock progress">
-      <span class="lock-chip" id="chip-lock1">🔒 LOCK 1 · PADLOCK</span>
-      <span class="lock-chip" id="chip-lock2">🔒 LOCK 2 · KEYPAD</span>
-      <span class="lock-chip" id="chip-lock3">🔒 LOCK 3 · DIALS</span>
-    </nav>
-    <div id="hud-controls">
-      <span id="countdown" title="Time until the lamps die">⏳ 10:00</span>
-      <button type="button" id="hint-button">🔒 Hint</button>
-      <button type="button" id="mute-button" title="Toggle sound">🔊</button>
-      <button type="button" id="reset-button" title="Restart the room">↺ Reset</button>
-    </div>
-  </header>
-
-  <div id="hover-label" hidden></div>
-  <div id="panel-root"></div>
-
-  <footer id="hud-bottom">
-    <p id="message-bar" aria-live="polite"></p>
-    <div id="inventory-bar"></div>
-  </footer>
+<main class="suite">
+  <canvas id="stage" width="1280" height="720" aria-label="The Peacock Suite escape room game"></canvas>
+  <p class="how-to">
+    Locked in a 1920s grand-hotel suite: read the breakfast menu, open the wardrobe padlock,
+    wind the gramophone so its waltz sings the safe code, read the faded postcard through the
+    magnifier, melt the wax seal, and turn the feather dials. Mouse or keyboard
+    (Tab + Enter, 1–4 for items, Esc to close, H for a hint once the room stalls).
+  </p>
 </main>
 <script type="module" src="src/main.js"></script>
 </body>

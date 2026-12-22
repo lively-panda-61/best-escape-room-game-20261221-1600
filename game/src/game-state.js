@@ -1,158 +1,288 @@
-// Pure game state for the Midnight Glasshouse: lock chain, inventory,
-// item use, stall-based hints and the countdown. No DOM, so node tests
-// can drive the whole escape end to end.
+// game-state.js — the pure puzzle state machine. No DOM, no canvas:
+// dispatch(state, action, now) mutates the state and returns sound/event tags
+// the shell can react to. Tests drive this module directly.
+
 import {
-  padlockCodeFromBloomChart, keypadCodeFromFireflyJars,
-  DOOR_INSCRIPTION_ORDER, DIAL_SYMBOLS,
-} from './locks-and-clues.js';
+  PADLOCK_CODE, SAFE_CODE, DIAL_ORDER, DIAL_SYMBOLS, HINTS, EXAMINE_TEXT,
+} from './puzzle-data.js';
 
-export const START_SECONDS = 600;
-export const STALLS_TO_UNLOCK_HINT = 4;
-export const STALL_SECONDS_TO_UNLOCK_HINT = 90;
+export const HINT_STALL_MS = 45000;
 
-export function createGameState() {
+export function createGame(now = 0) {
   return {
-    lock1PadlockOpen: false,
-    lock2KeypadOpen: false,
-    lock3DoorOpen: false,
-    benchDrawerOpen: false,
-    moonflowerBloomed: false,
-    inscriptionRead: false,
+    wardrobeOpen: false,
+    gramophoneWound: false,
+    keypadPowered: false,
+    safeOpen: false,
+    postcardRead: false,
+    waxMelted: false,
     escaped: false,
-    timeUp: false,
+    escapedAt: null,
     inventory: [],
     selectedItem: null,
-    dials: ['star', 'leaf', 'moon', 'drop'],
-    failedAttempts: 0,
-    stallClicks: 0,
-    secondsSinceProgress: 0,
-    secondsLeft: START_SECONDS,
-    hintsUsed: 0,
-    message: 'Midnight. The glasshouse door has locked itself. Three locks, one room — start with what the room shows you.',
+    panel: null, // 'padlock' | 'keypad' | 'dials' | 'postcard'
+    padlockDigits: [0, 0, 0, 0],
+    keypadEntry: '',
+    dialSymbols: ['eye', 'eye', 'eye', 'eye'],
+    message: 'Locked in the Peacock Suite. Three locks, one gramophone, one cat.',
+    moves: 0,
+    catPets: 0,
+    startedAt: now,
+    lastProgressAt: now,
+    lastShakeAt: -Infinity,
+    shakeTarget: null,
   };
 }
 
-export function collectItem(state, itemId) {
-  if (!state.inventory.includes(itemId)) state.inventory.push(itemId);
-  return state.inventory;
+function progress(state, now) {
+  state.lastProgressAt = now;
 }
 
-function noteProgress(state, message) {
-  state.secondsSinceProgress = 0;
-  state.stallClicks = 0;
-  state.message = message;
+function shake(state, now, target) {
+  state.lastShakeAt = now;
+  state.shakeTarget = target;
 }
 
-function noteFailure(state, message) {
-  state.failedAttempts += 1;
-  state.stallClicks += 1;
-  state.message = message;
-  return { ok: false, message };
+function grant(state, item) {
+  if (!state.inventory.includes(item)) state.inventory.push(item);
 }
 
-export function tryPadlockCode(state, code) {
-  if (state.lock1PadlockOpen) return { ok: false, message: 'The seed cabinet already stands open.' };
-  if (code !== padlockCodeFromBloomChart()) {
-    return noteFailure(state, 'The padlock clicks and refuses. The bloom chart on the wall knows the heights.');
+export function currentObjective(state) {
+  if (state.escaped) return 'You escaped the Peacock Suite.';
+  if (!state.wardrobeOpen) return 'Open the wardrobe padlock — a clue hangs in plain sight.';
+  if (!state.gramophoneWound) return 'Wind the gramophone with the brass key.';
+  if (!state.safeOpen) return 'The waltz sings the safe code — enter it on the keypad.';
+  if (!state.postcardRead) return 'Read the faded postcard with the magnifier.';
+  if (!state.waxMelted) return 'Melt the wax seal on the exit door with the candle.';
+  return 'Set the four feather dials in the postcard order.';
+}
+
+export function hintAvailable(state, now) {
+  return !state.escaped && now - state.lastProgressAt >= HINT_STALL_MS;
+}
+
+export function hintFor(state) {
+  if (!state.wardrobeOpen) return HINTS[0];
+  if (!state.gramophoneWound) return HINTS[1];
+  if (!state.safeOpen) return HINTS[2];
+  if (!state.postcardRead) return HINTS[3];
+  if (!state.waxMelted) return HINTS[4];
+  return HINTS[5];
+}
+
+export function elapsedSeconds(state, now) {
+  const end = state.escapedAt ?? now;
+  return Math.max(0, Math.floor((end - state.startedAt) / 1000));
+}
+
+export function dispatch(state, action, now = 0) {
+  const events = [];
+  if (action.type === 'reset') {
+    Object.assign(state, createGame(now));
+    return ['reset'];
   }
-  state.lock1PadlockOpen = true;
-  collectItem(state, 'brass-key');
-  collectItem(state, 'seed-log');
-  noteProgress(state, 'LOCK 1 OPEN! Inside the seed cabinet: a Brass Key and the Seed Log. Read the log, then try the key on the potting-bench drawer.');
-  return { ok: true, message: state.message };
-}
+  if (state.escaped && action.type !== 'examine') return events;
+  state.moves += 1;
 
-export function tryKeypadCode(state, code) {
-  if (state.lock2KeypadOpen) return { ok: false, message: 'The iron box already stands open.' };
-  if (!state.lock1PadlockOpen) return noteFailure(state, 'The keypad is dark. Something earlier in the chain must wake it.');
-  if (!state.moonflowerBloomed) {
-    return noteFailure(state, 'The keypad blinks “NO SIGNAL”. The seed log said to water the moonflower first.');
+  switch (action.type) {
+    case 'open-panel': {
+      if (action.panel === 'padlock' && state.wardrobeOpen) {
+        state.message = 'The wardrobe stands open. The brass key and candle were inside.';
+        break;
+      }
+      if (action.panel === 'keypad' && !state.keypadPowered) {
+        state.message = 'The keypad is dead. The plaque says: "I wake when the waltz plays."';
+        shake(state, now, 'safe');
+        events.push('denied');
+        break;
+      }
+      if (action.panel === 'keypad' && state.safeOpen) {
+        state.message = 'The safe stands open — magnifier and postcard claimed.';
+        break;
+      }
+      if (action.panel === 'dials' && !state.waxMelted) {
+        state.message = 'Burgundy wax seals the feather dials shut. Heat would melt it.';
+        shake(state, now, 'door');
+        events.push('denied');
+        break;
+      }
+      state.panel = action.panel;
+      events.push('panel-open');
+      break;
+    }
+    case 'close-panel':
+      state.panel = null;
+      events.push('click');
+      break;
+    case 'padlock-set':
+      state.padlockDigits[action.index] = ((action.digit % 10) + 10) % 10;
+      events.push('tick');
+      break;
+    case 'padlock-step': {
+      const i = action.index;
+      state.padlockDigits[i] = (state.padlockDigits[i] + action.delta + 10) % 10;
+      events.push('tick');
+      break;
+    }
+    case 'padlock-try': {
+      if (state.padlockDigits.join('') === PADLOCK_CODE) {
+        state.wardrobeOpen = true;
+        state.panel = null;
+        grant(state, 'winding-key');
+        grant(state, 'candle');
+        state.message = 'The padlock snaps open! Inside: a brass winding key and a candle with matches.';
+        progress(state, now);
+        events.push('unlock');
+      } else {
+        state.message = 'The padlock holds. The menu prices, top to bottom…';
+        shake(state, now, 'padlock');
+        events.push('denied');
+      }
+      break;
+    }
+    case 'select-item': {
+      if (state.inventory.includes(action.item)) {
+        state.selectedItem = state.selectedItem === action.item ? null : action.item;
+        events.push('click');
+      }
+      break;
+    }
+    case 'use-on': {
+      const item = state.selectedItem;
+      if (action.target === 'gramophone') {
+        if (item === 'winding-key' && state.inventory.includes('winding-key')) {
+          if (!state.gramophoneWound) {
+            state.gramophoneWound = true;
+            state.keypadPowered = true;
+            state.message = 'The Peacock Waltz plays — golden notes sing 1 · 1 · 4 · 5, and the safe keypad wakes!';
+            progress(state, now);
+            events.push('waltz-start');
+          } else {
+            state.message = 'The waltz plays again: 1 · 1 · 4 · 5.';
+            events.push('waltz-start');
+          }
+        } else if (!state.inventory.includes('winding-key')) {
+          state.message = EXAMINE_TEXT.gramophone;
+          events.push('click');
+        } else {
+          state.message = 'Select the brass winding key first, then click the gramophone.';
+          events.push('denied');
+        }
+      } else if (action.target === 'postcard') {
+        if (item === 'magnifier' && state.inventory.includes('magnifier')) {
+          state.postcardRead = true;
+          state.panel = 'postcard';
+          state.message = 'Through the magnifier the postcard reads: FAN · EYE · FEATHER · CROWN.';
+          progress(state, now);
+          events.push('reveal');
+        } else {
+          state.message = 'The postcard ink is too faded to read with bare eyes.';
+          events.push('denied');
+        }
+      } else if (action.target === 'door') {
+        if (item === 'candle' && state.inventory.includes('candle')) {
+          if (!state.waxMelted) {
+            state.waxMelted = true;
+            state.message = 'The candle flame melts the burgundy wax. The feather dials can turn!';
+            progress(state, now);
+            events.push('reveal');
+          } else {
+            state.panel = 'dials';
+            events.push('panel-open');
+          }
+        } else if (!state.waxMelted) {
+          state.message = EXAMINE_TEXT.door;
+          events.push('click');
+        } else {
+          state.panel = 'dials';
+          events.push('panel-open');
+        }
+      }
+      break;
+    }
+    case 'keypad-press':
+      if (state.keypadPowered && state.keypadEntry.length < 4) {
+        state.keypadEntry += action.digit;
+        events.push('beep');
+      }
+      break;
+    case 'keypad-clear':
+      state.keypadEntry = '';
+      events.push('click');
+      break;
+    case 'keypad-enter': {
+      if (state.keypadEntry === SAFE_CODE) {
+        state.safeOpen = true;
+        state.panel = null;
+        state.keypadEntry = '';
+        grant(state, 'magnifier');
+        grant(state, 'postcard');
+        state.message = 'The safe swings open! Inside: a magnifier and a faded postcard.';
+        progress(state, now);
+        events.push('unlock');
+      } else {
+        state.keypadEntry = '';
+        state.message = 'Wrong code. Listen to the waltz — and check the stopped clock.';
+        shake(state, now, 'keypad');
+        events.push('denied');
+      }
+      break;
+    }
+    case 'dial-cycle': {
+      const i = action.index;
+      const at = DIAL_SYMBOLS.indexOf(state.dialSymbols[i]);
+      state.dialSymbols[i] = DIAL_SYMBOLS[(at + 1) % DIAL_SYMBOLS.length];
+      events.push('tick');
+      break;
+    }
+    case 'dial-set':
+      state.dialSymbols[action.index] = action.symbol;
+      events.push('tick');
+      break;
+    case 'dial-try': {
+      if (state.dialSymbols.join(',') === DIAL_ORDER.join(',')) {
+        state.escaped = true;
+        state.escapedAt = now;
+        state.panel = null;
+        state.message = 'Fan, eye, feather, crown — the Peacock Suite door swings wide!';
+        progress(state, now);
+        events.push('escape');
+      } else {
+        state.message = 'The dials grind and reset their pride. The postcard knows the order.';
+        shake(state, now, 'dials');
+        events.push('denied');
+      }
+      break;
+    }
+    case 'examine': {
+      if (action.target === 'cat') {
+        state.catPets += 1;
+        state.message = EXAMINE_TEXT.cat;
+        events.push('purr');
+      } else if (action.target === 'postcard') {
+        if (state.postcardRead) {
+          state.panel = 'postcard';
+          events.push('panel-open');
+        } else {
+          state.message = 'A peacock postcard, its ink faded to ghosts. Bare eyes cannot read it.';
+          events.push('click');
+        }
+      } else if (EXAMINE_TEXT[action.target]) {
+        state.message = EXAMINE_TEXT[action.target];
+        events.push('click');
+      }
+      break;
+    }
+    case 'hint': {
+      if (hintAvailable(state, now)) {
+        state.message = `Hint: ${hintFor(state)}`;
+        state.lastProgressAt = now; // next hint needs another stall
+        events.push('reveal');
+      }
+      break;
+    }
+    default:
+      break;
   }
-  if (code !== keypadCodeFromFireflyJars()) {
-    return noteFailure(state, 'Wrong code. Count the lit fireflies in each jar, north to west.');
-  }
-  state.lock2KeypadOpen = true;
-  collectItem(state, 'magnifier');
-  noteProgress(state, 'LOCK 2 OPEN! The iron box holds a brass Magnifier. Something tiny is carved above the door dials…');
-  return { ok: true, message: state.message };
-}
-
-export function setDoorDial(state, index, symbol) {
-  if (!DIAL_SYMBOLS.includes(symbol) || index < 0 || index > 3) return state.dials;
-  state.dials[index] = symbol;
-  return state.dials;
-}
-
-export function cycleDoorDial(state, index) {
-  const next = DIAL_SYMBOLS[(DIAL_SYMBOLS.indexOf(state.dials[index]) + 1) % DIAL_SYMBOLS.length];
-  return setDoorDial(state, index, next);
-}
-
-export function tryDoorDials(state) {
-  if (state.lock3DoorOpen) return { ok: false, message: 'The door already stands open to the night garden.' };
-  if (!state.lock2KeypadOpen) return noteFailure(state, 'The dials turn, but the door mechanism is still asleep.');
-  if (!state.inscriptionRead) {
-    return noteFailure(state, 'You could spin symbols all night. Read the tiny inscription above the dials first — with the right lens.');
-  }
-  const matches = state.dials.every((symbol, i) => symbol === DOOR_INSCRIPTION_ORDER[i]);
-  if (!matches) return noteFailure(state, 'The door hums, then settles. Leaf wakes first… re-read the inscription order.');
-  state.lock3DoorOpen = true;
-  state.escaped = true;
-  noteProgress(state, 'LOCK 3 OPEN! Leaf, moon, drop, star — the iron door swings into moonlight. You escaped the Midnight Glasshouse!');
-  return { ok: true, message: state.message };
-}
-
-export function useItemOnTarget(state, itemId, targetId) {
-  if (!state.inventory.includes(itemId)) {
-    return { ok: false, message: 'You do not carry that yet.' };
-  }
-  if (itemId === 'brass-key' && targetId === 'bench-drawer') {
-    if (state.benchDrawerOpen) return { ok: false, message: 'The bench drawer is already open.' };
-    state.benchDrawerOpen = true;
-    collectItem(state, 'watering-can');
-    noteProgress(state, 'The Brass Key turns. Inside the bench drawer: a full Watering Can. The dry moonflower by the fountain is thirsty.');
-    return { ok: true, message: state.message };
-  }
-  if (itemId === 'watering-can' && targetId === 'moonflower') {
-    if (state.moonflowerBloomed) return { ok: false, message: 'The moonflower already glows, petals wide.' };
-    state.moonflowerBloomed = true;
-    noteProgress(state, 'The moonflower bursts into silver bloom — and every firefly jar lights up: North 6 · East 1 · South 9 · West 4. The keypad wakes.');
-    return { ok: true, message: state.message };
-  }
-  if (itemId === 'magnifier' && targetId === 'door-inscription') {
-    state.inscriptionRead = true;
-    noteProgress(state, 'Through the Magnifier: “First the LEAF wakes, then the MOON, then the DROP of rain, last the STAR.” Set the four dials in that order.');
-    return { ok: true, message: state.message };
-  }
-  if (itemId === 'seed-log') {
-    state.message = 'Seed Log: “Bloom heights guard the seeds. Water the moonflower; count what glows, jar by jar. Tiny carvings need a lens.”';
-    return { ok: true, message: state.message };
-  }
-  return noteFailure(state, 'That does not fit there. Look at what the room is asking for.');
-}
-
-export function registerStall(state) {
-  state.stallClicks += 1;
-  return state.stallClicks;
-}
-
-export function hintTierForState(state) {
-  const stalled = state.stallClicks >= STALLS_TO_UNLOCK_HINT
-    || state.secondsSinceProgress >= STALL_SECONDS_TO_UNLOCK_HINT;
-  return stalled ? 1 : 0;
-}
-
-export function tickTimer(state, elapsedSeconds) {
-  if (state.escaped || state.timeUp) return state;
-  state.secondsLeft = Math.max(0, state.secondsLeft - elapsedSeconds);
-  state.secondsSinceProgress += elapsedSeconds;
-  if (state.secondsLeft === 0) {
-    state.timeUp = true;
-    state.message = 'The last lamp gutters out. Reset and try the chain again — the clues are all in plain sight.';
-  }
-  return state;
-}
-
-export function locksSolvedCount(state) {
-  return [state.lock1PadlockOpen, state.lock2KeypadOpen, state.lock3DoorOpen].filter(Boolean).length;
+  return events;
 }

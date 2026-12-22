@@ -1,710 +1,736 @@
-// Canvas painter for the one-room Midnight Glasshouse: moonlit glass dome,
-// hanging lamps, tropical planting, fountain, statue, and the three locks
-// composed so each reads at a glance in a single 1280x720 frame.
-import { BLOOM_CHART_STEMS, FIREFLY_JARS } from './locks-and-clues.js';
+// room-renderer.js — draws the whole Peacock Suite in one frame: teal and
+// gold art-deco walls, the three labelled locks, the breakfast-menu clue in
+// plain sight, the gramophone whose waltz sings the safe code as golden
+// notes, the stopped clock, the vanity mirror and the hotel cat.
 
-export const ROOM_WIDTH = 1280;
-export const ROOM_HEIGHT = 720;
+import { PROPS, PADLOCK_CENTER, CLOCK_CENTER, SAFE_KEYPAD, DIAL_CENTERS } from './layout.js';
+import { PALETTE, roundRect, drawSymbol, drawItemIcon, drawPlaque } from './prop-icons.js';
+import { MENU_LINES, CLOCK_HOUR, CLOCK_MINUTE, SAFE_CODE } from './puzzle-data.js';
 
-// Clickable regions, shared by mouse input and hover highlighting.
-export const ROOM_HOTSPOTS = [
-  { id: 'seed-cabinet', label: 'LOCK 1 · Seed Cabinet padlock', x: 36, y: 196, w: 206, h: 330 },
-  { id: 'bloom-chart', label: 'Bloom Chart clue', x: 258, y: 138, w: 208, h: 272 },
-  { id: 'bench-drawer', label: 'Potting bench drawer', x: 252, y: 452, w: 224, h: 140 },
-  { id: 'fountain', label: 'Fountain', x: 512, y: 356, w: 240, h: 248 },
-  { id: 'moonflower', label: 'Moonflower', x: 822, y: 252, w: 140, h: 196 },
-  { id: 'keypad-box', label: 'LOCK 2 · Keypad iron box', x: 764, y: 452, w: 164, h: 142 },
-  { id: 'door', label: 'LOCK 3 · Symbol-dial door', x: 952, y: 128, w: 262, h: 476 },
-];
-
-function seededRandom(seed) {
-  let value = seed >>> 0;
-  return () => {
-    value = (value * 1664525 + 1013904223) >>> 0;
-    return value / 4294967296;
-  };
+function shakeOffset(state, target, now) {
+  if (state.shakeTarget !== target) return 0;
+  const age = now - state.lastShakeAt;
+  if (age > 420) return 0;
+  return Math.sin(age / 28) * 6 * (1 - age / 420);
 }
 
-function roundedRect(ctx, x, y, w, h, r) {
-  ctx.beginPath();
-  ctx.moveTo(x + r, y);
-  ctx.arcTo(x + w, y, x + w, y + h, r);
-  ctx.arcTo(x + w, y + h, x, y + h, r);
-  ctx.arcTo(x, y + h, x, y, r);
-  ctx.arcTo(x, y, x + w, y, r);
-  ctx.closePath();
+export function drawRoom(ctx, state, now, focusTarget) {
+  drawWallsAndFloor(ctx);
+  drawRug(ctx);
+  drawChandelier(ctx, now);
+  drawWardrobe(ctx, state, now);
+  drawMenuPoster(ctx);
+  drawGramophone(ctx, state, now);
+  drawSafe(ctx, state, now);
+  drawStoppedClock(ctx);
+  if (state.gramophoneWound) drawSingingNotes(ctx, 454, 374, now);
+  drawExitDoor(ctx, state, now);
+  drawVanityMirror(ctx, state, now);
+  drawHotelCat(ctx, 692, 562, now);
+  drawDustMotes(ctx, now);
+  if (focusTarget && PROPS[focusTarget]) {
+    const r = PROPS[focusTarget];
+    ctx.save();
+    ctx.strokeStyle = PALETTE.goldLight;
+    ctx.lineWidth = 3;
+    ctx.setLineDash([10, 7]);
+    roundRect(ctx, r.x - 6, r.y - 6, r.w + 12, r.h + 12, 14);
+    ctx.stroke();
+    ctx.restore();
+  }
 }
 
-function labelPill(ctx, x, y, text, fill, ink = '#fff8e6') {
-  ctx.font = '800 19px Georgia, serif';
-  const w = ctx.measureText(text).width + 26;
+function drawWallsAndFloor(ctx) {
+  const wall = ctx.createLinearGradient(0, 56, 0, 470);
+  wall.addColorStop(0, '#11484b');
+  wall.addColorStop(0.6, PALETTE.teal);
+  wall.addColorStop(1, '#0a2e31');
+  ctx.fillStyle = wall;
+  ctx.fillRect(0, 56, 1280, 414);
+  // Deco wall panels: gold pinstripes and stepped arches.
+  ctx.strokeStyle = 'rgba(201,162,75,0.35)';
+  ctx.lineWidth = 2;
+  for (let x = 20; x < 1280; x += 160) {
+    ctx.strokeRect(x, 76, 132, 372);
+    ctx.beginPath();
+    ctx.arc(x + 66, 76, 66, Math.PI, 0);
+    ctx.stroke();
+  }
+  // Peacock-eye wallpaper motif, faint.
+  ctx.fillStyle = 'rgba(63,193,168,0.10)';
+  for (let row = 0; row < 4; row++) {
+    for (let col = 0; col < 16; col++) {
+      const x = 46 + col * 80 + (row % 2) * 40;
+      const y = 120 + row * 92;
+      ctx.beginPath(); ctx.ellipse(x, y, 9, 15, 0, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+  // Wainscot rail.
+  ctx.fillStyle = '#3a2413';
+  ctx.fillRect(0, 452, 1280, 18);
+  ctx.fillStyle = PALETTE.gold;
+  ctx.fillRect(0, 452, 1280, 3);
+  // Perspective floorboards.
+  const floor = ctx.createLinearGradient(0, 470, 0, 600);
+  floor.addColorStop(0, '#5a3a1e');
+  floor.addColorStop(1, '#2e1c0d');
+  ctx.fillStyle = floor;
+  ctx.fillRect(0, 470, 1280, 130);
+  ctx.strokeStyle = 'rgba(0,0,0,0.4)';
+  ctx.lineWidth = 2;
+  for (let i = -8; i <= 8; i++) {
+    ctx.beginPath();
+    ctx.moveTo(640 + i * 74, 470);
+    ctx.lineTo(640 + i * 150, 600);
+    ctx.stroke();
+  }
+  for (const y of [492, 522, 560]) {
+    ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(1280, y); ctx.stroke();
+  }
+  // Warm pool of chandelier light.
+  const glow = ctx.createRadialGradient(640, 300, 60, 640, 340, 640);
+  glow.addColorStop(0, 'rgba(255,214,140,0.20)');
+  glow.addColorStop(1, 'rgba(255,214,140,0)');
+  ctx.fillStyle = glow;
+  ctx.fillRect(0, 56, 1280, 544);
+}
+
+function drawChandelier(ctx, now) {
+  const cx = 640;
   ctx.save();
-  ctx.shadowColor = 'rgba(0,0,0,.55)';
-  ctx.shadowBlur = 8;
-  ctx.shadowOffsetY = 3;
-  roundedRect(ctx, x - w / 2, y - 17, w, 34, 17);
-  ctx.fillStyle = fill;
-  ctx.fill();
-  ctx.shadowBlur = 0; ctx.shadowColor = 'transparent'; ctx.shadowOffsetX = 0; ctx.shadowOffsetY = 0;
-  ctx.strokeStyle = 'rgba(255,240,200,.85)';
-  ctx.lineWidth = 1.6;
-  ctx.stroke();
-  ctx.fillStyle = ink;
+  ctx.strokeStyle = PALETTE.goldDark;
+  ctx.lineWidth = 4;
+  ctx.beginPath(); ctx.moveTo(cx, 56); ctx.lineTo(cx, 92); ctx.stroke();
+  ctx.beginPath(); ctx.arc(cx, 104, 52, 0.15 * Math.PI, 0.85 * Math.PI); ctx.stroke();
+  for (let i = 0; i < 5; i++) {
+    const x = cx - 64 + i * 32;
+    const y = 96 + Math.abs(i - 2) * 7;
+    const flicker = 0.85 + Math.sin(now / 160 + i * 1.7) * 0.15;
+    const halo = ctx.createRadialGradient(x, y, 2, x, y, 34);
+    halo.addColorStop(0, `rgba(255,220,150,${0.55 * flicker})`);
+    halo.addColorStop(1, 'rgba(255,220,150,0)');
+    ctx.fillStyle = halo;
+    ctx.beginPath(); ctx.arc(x, y, 34, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(x, y, 7, 0, Math.PI * 2);
+    ctx.fillStyle = '#ffe9b0'; ctx.fill();
+    ctx.strokeStyle = PALETTE.gold; ctx.lineWidth = 1.6; ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawWardrobe(ctx, state, now) {
+  const { x, y, w, h } = PROPS.wardrobe;
+  ctx.save();
+  ctx.translate(shakeOffset(state, 'padlock', now), 0);
+  ctx.fillStyle = 'rgba(0,0,0,0.35)';
+  ctx.beginPath(); ctx.ellipse(x + w / 2, y + h + 8, w / 2, 14, 0, 0, Math.PI * 2); ctx.fill();
+  const body = ctx.createLinearGradient(x, y, x + w, y);
+  body.addColorStop(0, '#4c1622');
+  body.addColorStop(0.5, '#7c2438');
+  body.addColorStop(1, '#43121e');
+  ctx.fillStyle = body;
+  roundRect(ctx, x, y, w, h, 10); ctx.fill();
+  ctx.strokeStyle = PALETTE.gold; ctx.lineWidth = 3; ctx.stroke();
+  // Stepped deco cornice.
+  ctx.fillStyle = PALETTE.goldDark;
+  ctx.fillRect(x - 6, y - 12, w + 12, 14);
+  ctx.fillRect(x + 26, y - 24, w - 52, 12);
+  drawSymbol(ctx, 'fan', x + w / 2, y + 26, 30);
+  const doorW = (w - 28) / 2;
+  if (!state.wardrobeOpen) {
+    for (const side of [0, 1]) {
+      const dx = x + 12 + side * (doorW + 4);
+      ctx.fillStyle = 'rgba(0,0,0,0.18)';
+      roundRect(ctx, dx, y + 66, doorW, h - 150, 8); ctx.fill();
+      ctx.strokeStyle = 'rgba(238,221,154,0.6)'; ctx.lineWidth = 2; ctx.stroke();
+      drawSymbol(ctx, 'feather', dx + doorW / 2, y + 168, 44);
+    }
+    // The big brass padlock.
+    const { x: px, y: py } = PADLOCK_CENTER;
+    ctx.beginPath(); ctx.arc(px, py - 26, 30, Math.PI, 0);
+    ctx.strokeStyle = '#d9d9d9'; ctx.lineWidth = 13; ctx.stroke();
+    const lockGrad = ctx.createLinearGradient(px - 42, py, px + 42, py + 78);
+    lockGrad.addColorStop(0, PALETTE.goldLight);
+    lockGrad.addColorStop(1, PALETTE.goldDark);
+    ctx.fillStyle = lockGrad;
+    roundRect(ctx, px - 44, py - 28, 88, 84, 12); ctx.fill();
+    ctx.strokeStyle = '#5e4712'; ctx.lineWidth = 3; ctx.stroke();
+    ctx.fillStyle = PALETTE.ink;
+    ctx.beginPath(); ctx.arc(px, py + 8, 11, 0, Math.PI * 2); ctx.fill();
+    ctx.fillRect(px - 5, py + 8, 10, 24);
+    ctx.font = '700 19px Georgia, serif';
+    ctx.fillStyle = '#5e4712';
+    ctx.textAlign = 'center';
+    ctx.fillText(state.padlockDigits.join(' '), px, py + 50);
+  } else {
+    // Open: dark interior, hanging gown, shelf where the items sat.
+    ctx.fillStyle = '#1d0a10';
+    roundRect(ctx, x + 12, y + 66, w - 24, h - 150, 8); ctx.fill();
+    ctx.strokeStyle = 'rgba(238,221,154,0.6)'; ctx.lineWidth = 2; ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(x + 78, y + 92);
+    ctx.quadraticCurveTo(x + 58, y + 220, x + 44, y + 330);
+    ctx.lineTo(x + 116, y + 330);
+    ctx.quadraticCurveTo(x + 100, y + 220, x + 84, y + 92);
+    ctx.closePath();
+    const gown = ctx.createLinearGradient(0, y + 90, 0, y + 330);
+    gown.addColorStop(0, PALETTE.peacockLight);
+    gown.addColorStop(1, PALETTE.tealBright);
+    ctx.fillStyle = gown; ctx.fill();
+    ctx.strokeStyle = 'rgba(7,39,43,0.5)'; ctx.lineWidth = 2.4;
+    for (const fx of [62, 80, 98]) {
+      ctx.beginPath();
+      ctx.moveTo(x + fx, y + 130);
+      ctx.quadraticCurveTo(x + fx - 6, y + 240, x + fx - 10, y + 326);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = PALETTE.gold; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.moveTo(x + 66, y + 96); ctx.lineTo(x + 80, y + 84); ctx.lineTo(x + 94, y + 96); ctx.stroke();
+    drawSymbol(ctx, 'eye', x + 80, y + 240, 20);
+    ctx.fillStyle = '#3a2413';
+    ctx.fillRect(x + 132, y + 252, 96, 10);
+    drawItemIcon(ctx, 'winding-key', x + 164, y + 224, 26, now);
+    drawItemIcon(ctx, 'candle', x + 208, y + 218, 26, now);
+    ctx.font = 'italic 15px Georgia, serif';
+    ctx.fillStyle = PALETTE.cream;
+    ctx.textAlign = 'center';
+    ctx.fillText('key + candle taken', x + 180, y + 292);
+    // Doors swung wide.
+    ctx.fillStyle = 'rgba(124,36,56,0.92)';
+    ctx.beginPath();
+    ctx.moveTo(x + 12, y + 66); ctx.lineTo(x - 26, y + 96); ctx.lineTo(x - 26, y + h - 60); ctx.lineTo(x + 12, y + h - 84);
+    ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = PALETTE.gold; ctx.lineWidth = 2; ctx.stroke();
+  }
+  drawPlaque(ctx, x + w / 2, y + h - 80, '1 · WARDROBE PADLOCK', state.wardrobeOpen);
+  ctx.restore();
+}
+
+function drawMenuPoster(ctx) {
+  const { x, y, w, h } = PROPS.poster;
+  ctx.save();
+  ctx.fillStyle = 'rgba(0,0,0,0.35)';
+  roundRect(ctx, x + 6, y + 8, w, h, 6); ctx.fill();
+  const paper = ctx.createLinearGradient(x, y, x, y + h);
+  paper.addColorStop(0, '#f7ecd2');
+  paper.addColorStop(1, '#e8d5ac');
+  ctx.fillStyle = paper;
+  roundRect(ctx, x, y, w, h, 6); ctx.fill();
+  ctx.strokeStyle = PALETTE.goldDark; ctx.lineWidth = 5; ctx.stroke();
+  ctx.strokeStyle = PALETTE.burgundy; ctx.lineWidth = 2;
+  ctx.strokeRect(x + 10, y + 10, w - 20, h - 20);
+  ctx.textAlign = 'center';
+  ctx.fillStyle = PALETTE.burgundy;
+  ctx.font = '700 19px Georgia, serif';
+  ctx.fillText('HOTEL PEACOCK', x + w / 2, y + 36);
+  ctx.font = '700 16px Georgia, serif';
+  ctx.fillStyle = PALETTE.teal;
+  ctx.fillText('— BREAKFAST MENU —', x + w / 2, y + 60);
+  drawSymbol(ctx, 'fan', x + w / 2, y + 84, 15);
+  MENU_LINES.forEach((line, i) => {
+    const ly = y + 122 + i * 31;
+    ctx.textAlign = 'left';
+    ctx.font = '700 21px Georgia, serif';
+    ctx.fillStyle = PALETTE.ink;
+    ctx.fillText(line.dish, x + 26, ly);
+    ctx.textAlign = 'right';
+    ctx.font = '700 27px Georgia, serif';
+    ctx.fillStyle = PALETTE.burgundy;
+    ctx.fillText(String(line.price), x + w - 26, ly + 2);
+    ctx.strokeStyle = 'rgba(28,23,16,0.4)';
+    ctx.lineWidth = 1.6;
+    ctx.setLineDash([2, 5]);
+    ctx.beginPath();
+    ctx.moveTo(x + 96, ly - 4);
+    ctx.lineTo(x + w - 52, ly - 4);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  });
+  ctx.restore();
+}
+
+function drawGramophone(ctx, state, now) {
+  const { x, y, w } = PROPS.gramophone;
+  ctx.save();
+  // Side table.
+  ctx.fillStyle = '#3a2413';
+  ctx.fillRect(x + 18, y + 150, w - 36, 14);
+  ctx.fillRect(x + 30, y + 164, 12, 62);
+  ctx.fillRect(x + w - 42, y + 164, 12, 62);
+  ctx.fillStyle = PALETTE.goldDark;
+  ctx.fillRect(x + 18, y + 150, w - 36, 3);
+  // Cabinet and record.
+  const cab = ctx.createLinearGradient(x + 40, y + 96, x + w - 40, y + 150);
+  cab.addColorStop(0, '#6b4423');
+  cab.addColorStop(1, '#40260f');
+  ctx.fillStyle = cab;
+  roundRect(ctx, x + 42, y + 100, w - 84, 52, 6); ctx.fill();
+  ctx.strokeStyle = PALETTE.gold; ctx.lineWidth = 2; ctx.stroke();
+  const recX = x + 92;
+  const recY = y + 102;
+  ctx.beginPath(); ctx.ellipse(recX, recY, 52, 15, 0, 0, Math.PI * 2);
+  ctx.fillStyle = '#14100c'; ctx.fill();
+  ctx.strokeStyle = 'rgba(238,221,154,0.5)'; ctx.lineWidth = 1.4; ctx.stroke();
+  ctx.beginPath(); ctx.ellipse(recX, recY, 17, 5.5, 0, 0, Math.PI * 2);
+  ctx.fillStyle = PALETTE.burgundy; ctx.fill();
+  if (state.gramophoneWound) {
+    const spin = now / 140;
+    ctx.strokeStyle = PALETTE.goldLight;
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.moveTo(recX, recY);
+    ctx.lineTo(recX + Math.cos(spin) * 46, recY + Math.sin(spin) * 13);
+    ctx.stroke();
+  }
+  // Brass horn, bell toward the room.
+  const hornX = x + 158;
+  const hornY = y + 44;
+  ctx.beginPath();
+  ctx.moveTo(x + 118, y + 104);
+  ctx.quadraticCurveTo(x + 150, y + 74, hornX - 12, hornY + 30);
+  ctx.strokeStyle = PALETTE.goldDark; ctx.lineWidth = 9; ctx.lineCap = 'round'; ctx.stroke();
+  const bell = ctx.createRadialGradient(hornX - 14, hornY - 16, 8, hornX, hornY, 74);
+  bell.addColorStop(0, '#ffe9a8');
+  bell.addColorStop(0.55, PALETTE.gold);
+  bell.addColorStop(1, '#7a5a16');
+  ctx.beginPath(); ctx.ellipse(hornX, hornY, 66, 58, -0.32, 0, Math.PI * 2);
+  ctx.fillStyle = bell; ctx.fill();
+  ctx.strokeStyle = '#5e4712'; ctx.lineWidth = 3; ctx.stroke();
+  ctx.beginPath(); ctx.ellipse(hornX - 4, hornY + 2, 44, 37, -0.32, 0, Math.PI * 2);
+  ctx.fillStyle = '#8a6a24'; ctx.fill();
+  ctx.beginPath(); ctx.ellipse(hornX - 6, hornY + 3, 27, 21, -0.32, 0, Math.PI * 2);
+  ctx.fillStyle = '#4c380e'; ctx.fill();
+  // Scalloped bell rim.
+  ctx.fillStyle = PALETTE.goldLight;
+  for (let i = 0; i < 12; i++) {
+    const a = (i / 12) * Math.PI * 2;
+    ctx.beginPath();
+    ctx.arc(hornX + Math.cos(a - 0.32) * 64, hornY + Math.sin(a - 0.32) * 56, 5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  drawPlaque(ctx, x + w / 2, y + 168, state.gramophoneWound ? '♪ THE WALTZ SINGS ♪' : 'GRAMOPHONE', state.gramophoneWound);
+  ctx.restore();
+}
+
+// The twist, visible: golden notes float from the horn, each carrying one
+// digit of the safe code in order.
+function drawSingingNotes(ctx, hornX, hornY, now) {
+  // Four notes stationed along an arc from horn to safe, left to right in
+  // code order, each swelling on its beat of the waltz.
+  const stations = [[490, 338], [538, 314], [586, 298], [634, 290]];
+  const beat = Math.floor(now / 680) % 4;
+  ctx.save();
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(text, x, y + 1);
+  stations.forEach(([sx, sy], i) => {
+    const bob = Math.sin(now / 520 + i * 1.4) * 5;
+    const active = i === beat;
+    ctx.globalAlpha = active ? 1 : 0.72;
+    ctx.font = `700 ${active ? 36 : 30}px Georgia, serif`;
+    ctx.fillStyle = PALETTE.goldLight;
+    ctx.fillText('♪', sx, sy + bob);
+    ctx.beginPath(); ctx.arc(sx + 19, sy + 15 + bob, active ? 14 : 12, 0, Math.PI * 2);
+    ctx.fillStyle = PALETTE.burgundy; ctx.fill();
+    ctx.strokeStyle = PALETTE.goldLight; ctx.lineWidth = 2; ctx.stroke();
+    ctx.font = '700 17px Georgia, serif';
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(SAFE_CODE[i], sx + 19, sy + 16 + bob);
+  });
   ctx.restore();
-  return w;
 }
 
-function drawNightSkyAndDome(ctx, rand) {
-  const sky = ctx.createLinearGradient(0, 0, 0, 720);
-  sky.addColorStop(0, '#0a1e4a');
-  sky.addColorStop(0.42, '#123a6e');
-  sky.addColorStop(0.72, '#0d4a4e');
-  sky.addColorStop(1, '#06231f');
-  ctx.fillStyle = sky;
-  ctx.fillRect(0, 0, ROOM_WIDTH, ROOM_HEIGHT);
-  for (let i = 0; i < 150; i += 1) {
-    const x = rand() * ROOM_WIDTH;
-    const y = rand() * 330;
-    ctx.globalAlpha = 0.35 + rand() * 0.65;
-    ctx.fillStyle = rand() > 0.85 ? '#ffe9a8' : '#dbeafe';
-    ctx.beginPath();
-    ctx.arc(x, y, rand() * 1.7 + 0.5, 0, Math.PI * 2);
-    ctx.fill();
-  }
-  ctx.globalAlpha = 1;
-  // Moon with halo, upper centre-left.
-  const halo = ctx.createRadialGradient(618, 108, 8, 618, 108, 150);
-  halo.addColorStop(0, 'rgba(220,238,255,.95)');
-  halo.addColorStop(0.32, 'rgba(165,205,255,.42)');
-  halo.addColorStop(1, 'rgba(165,205,255,0)');
-  ctx.fillStyle = halo;
-  ctx.fillRect(440, -60, 360, 330);
-  ctx.beginPath();
-  ctx.arc(618, 108, 44, 0, Math.PI * 2);
-  ctx.fillStyle = '#f4f8ff';
-  ctx.fill();
-  ctx.fillStyle = 'rgba(170,195,230,.55)';
-  [[600, 92, 9], [634, 122, 7], [612, 128, 5], [640, 88, 5]].forEach(([x, y, r]) => {
-    ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
-  });
-  // Glass dome ribs and panes.
-  ctx.strokeStyle = 'rgba(160,225,235,.5)';
-  ctx.lineWidth = 3;
-  for (let i = 0; i <= 8; i += 1) {
-    const x = 30 + i * 152;
-    ctx.beginPath();
-    ctx.moveTo(x, 640);
-    ctx.quadraticCurveTo(640 + (x - 640) * 0.42, 26, 640 + (x - 640) * 0.1, 18);
-    ctx.stroke();
-  }
-  [92, 176, 268, 372].forEach((y, i) => {
-    ctx.beginPath();
-    ctx.ellipse(640, y + 150, 660 - i * 66, 168 - i * 20, 0, Math.PI * 1.04, Math.PI * 1.96);
-    ctx.strokeStyle = 'rgba(150,220,235,.34)';
-    ctx.stroke();
-  });
-  // Condensation sheen streaks on the glass.
-  ctx.strokeStyle = 'rgba(210,245,255,.16)';
-  ctx.lineWidth = 7;
-  [[180, 90, 300, 300], [880, 70, 990, 280], [480, 60, 540, 230]].forEach(([x1, y1, x2, y2]) => {
-    ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
-  });
-  // Moonlight shafts.
-  [[560, 130, 420, 640], [660, 140, 700, 640], [610, 150, 560, 640]].forEach(([x1, y1, x2, y2]) => {
-    const shaft = ctx.createLinearGradient(x1, y1, x2, y2);
-    shaft.addColorStop(0, 'rgba(190,225,255,.20)');
-    shaft.addColorStop(1, 'rgba(190,225,255,0)');
-    ctx.fillStyle = shaft;
-    ctx.beginPath();
-    ctx.moveTo(x1 - 34, y1); ctx.lineTo(x1 + 34, y1);
-    ctx.lineTo(x2 + 90, y2); ctx.lineTo(x2 - 90, y2);
-    ctx.closePath(); ctx.fill();
-  });
-}
-
-function drawBrickBackWallAndFloor(ctx, rand) {
-  const wall = ctx.createLinearGradient(0, 400, 0, 640);
-  wall.addColorStop(0, '#274e46');
-  wall.addColorStop(1, '#12332c');
-  ctx.fillStyle = wall;
-  ctx.fillRect(0, 408, ROOM_WIDTH, 232);
-  ctx.strokeStyle = 'rgba(0,0,0,.28)';
-  ctx.lineWidth = 1.4;
-  for (let row = 0; row < 9; row += 1) {
-    const y = 414 + row * 26;
-    ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(ROOM_WIDTH, y); ctx.stroke();
-    for (let col = 0; col < 18; col += 1) {
-      const x = col * 74 + (row % 2) * 37;
-      ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x, y + 26); ctx.stroke();
-    }
-  }
-  for (let i = 0; i < 260; i += 1) {
-    ctx.globalAlpha = 0.05 + rand() * 0.1;
-    ctx.fillStyle = rand() > 0.5 ? '#7fd8a4' : '#000000';
-    ctx.fillRect(rand() * ROOM_WIDTH, 408 + rand() * 230, 3 + rand() * 9, 2 + rand() * 4);
-  }
-  ctx.globalAlpha = 1;
-  // Stone tile floor in perspective.
-  const floor = ctx.createLinearGradient(0, 600, 0, 720);
-  floor.addColorStop(0, '#1d4a42');
-  floor.addColorStop(1, '#0a2620');
-  ctx.fillStyle = floor;
-  ctx.fillRect(0, 600, ROOM_WIDTH, 120);
-  ctx.strokeStyle = 'rgba(190,255,225,.20)';
-  ctx.lineWidth = 2;
-  for (let i = -6; i <= 14; i += 1) {
-    ctx.beginPath(); ctx.moveTo(640 + i * 46, 600); ctx.lineTo(640 + i * 128, 720); ctx.stroke();
-  }
-  [622, 652, 690].forEach((y) => {
-    ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(ROOM_WIDTH, y); ctx.stroke();
-  });
-  const pool = ctx.createRadialGradient(640, 668, 10, 640, 668, 330);
-  pool.addColorStop(0, 'rgba(150,225,255,.20)');
-  pool.addColorStop(1, 'rgba(150,225,255,0)');
-  ctx.fillStyle = pool;
-  ctx.fillRect(280, 596, 720, 124);
-}
-
-function drawLeaf(ctx, x, y, length, angle, hue) {
+function drawStoppedClock(ctx) {
+  const { x: cx, y: cy, r } = CLOCK_CENTER;
   ctx.save();
-  ctx.translate(x, y);
-  ctx.rotate(angle);
-  const grad = ctx.createLinearGradient(0, 0, length, 0);
-  grad.addColorStop(0, `hsl(${hue} 62% 20%)`);
-  grad.addColorStop(0.6, `hsl(${hue} 70% 34%)`);
-  grad.addColorStop(1, `hsl(${hue + 18} 78% 46%)`);
-  ctx.fillStyle = grad;
-  ctx.beginPath();
-  ctx.moveTo(0, 0);
-  ctx.quadraticCurveTo(length * 0.45, -length * 0.34, length, 0);
-  ctx.quadraticCurveTo(length * 0.45, length * 0.3, 0, 0);
-  ctx.fill();
-  ctx.strokeStyle = 'rgba(220,255,225,.4)';
-  ctx.lineWidth = 1.4;
-  ctx.beginPath(); ctx.moveTo(2, 0); ctx.quadraticCurveTo(length * 0.5, -2, length - 3, 0); ctx.stroke();
+  ctx.beginPath(); ctx.arc(cx + 5, cy + 7, r, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.fill();
+  ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  const face = ctx.createRadialGradient(cx - 16, cy - 18, 8, cx, cy, r);
+  face.addColorStop(0, '#f9efD6');
+  face.addColorStop(1, '#e3cf9f');
+  ctx.fillStyle = face; ctx.fill();
+  ctx.strokeStyle = PALETTE.goldDark; ctx.lineWidth = 7; ctx.stroke();
+  ctx.strokeStyle = PALETTE.gold; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.arc(cx, cy, r - 7, 0, Math.PI * 2); ctx.stroke();
+  ctx.fillStyle = PALETTE.ink;
+  ctx.font = '700 19px Georgia, serif';
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  for (const [label, angle] of [['12', -Math.PI / 2], ['3', 0], ['6', Math.PI / 2], ['9', Math.PI]]) {
+    ctx.fillText(label, cx + Math.cos(angle) * (r - 20), cy + Math.sin(angle) * (r - 20));
+  }
+  for (let i = 0; i < 12; i++) {
+    const a = (i / 12) * Math.PI * 2;
+    ctx.beginPath();
+    ctx.moveTo(cx + Math.cos(a) * (r - 12), cy + Math.sin(a) * (r - 12));
+    ctx.lineTo(cx + Math.cos(a) * (r - 8), cy + Math.sin(a) * (r - 8));
+    ctx.strokeStyle = PALETTE.ink; ctx.lineWidth = 2.4; ctx.stroke();
+  }
+  const hourAngle = ((CLOCK_HOUR % 12) + CLOCK_MINUTE / 60) / 12 * Math.PI * 2 - Math.PI / 2;
+  const minuteAngle = CLOCK_MINUTE / 60 * Math.PI * 2 - Math.PI / 2;
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = PALETTE.burgundy; ctx.lineWidth = 7;
+  ctx.beginPath(); ctx.moveTo(cx, cy);
+  ctx.lineTo(cx + Math.cos(hourAngle) * (r - 30), cy + Math.sin(hourAngle) * (r - 30)); ctx.stroke();
+  ctx.strokeStyle = PALETTE.ink; ctx.lineWidth = 5;
+  ctx.beginPath(); ctx.moveTo(cx, cy);
+  ctx.lineTo(cx + Math.cos(minuteAngle) * (r - 16), cy + Math.sin(minuteAngle) * (r - 16)); ctx.stroke();
+  ctx.beginPath(); ctx.arc(cx, cy, 6, 0, Math.PI * 2);
+  ctx.fillStyle = PALETTE.goldDark; ctx.fill();
+  drawPlaque(ctx, cx, cy + r + 8, 'STOPPED CLOCK');
   ctx.restore();
 }
 
-function drawPlantCluster(ctx, rand, baseX, baseY, scale, count) {
-  for (let i = 0; i < count; i += 1) {
-    const angle = -Math.PI / 2 + (rand() - 0.5) * 1.9;
-    const length = (52 + rand() * 96) * scale;
-    drawLeaf(ctx, baseX + (rand() - 0.5) * 54 * scale, baseY - rand() * 26 * scale,
-      length, angle, 128 + rand() * 44);
+function drawSafe(ctx, state, now) {
+  const { x, y, w, h } = PROPS.safe;
+  ctx.save();
+  ctx.translate(shakeOffset(state, 'safe', now), 0);
+  ctx.fillStyle = 'rgba(0,0,0,0.35)';
+  ctx.beginPath(); ctx.ellipse(x + w / 2, y + h + 6, w / 2, 13, 0, 0, Math.PI * 2); ctx.fill();
+  const steel = ctx.createLinearGradient(x, y, x + w, y + h);
+  steel.addColorStop(0, '#2c4a4e');
+  steel.addColorStop(0.5, '#183336');
+  steel.addColorStop(1, '#0d2124');
+  ctx.fillStyle = steel;
+  roundRect(ctx, x, y, w, h, 14); ctx.fill();
+  ctx.strokeStyle = PALETTE.gold; ctx.lineWidth = 3; ctx.stroke();
+  ctx.strokeStyle = 'rgba(238,221,154,0.45)'; ctx.lineWidth = 2;
+  roundRect(ctx, x + 12, y + 12, w - 24, h - 24, 10); ctx.stroke();
+  for (const [rx, ry] of [[x + 22, y + 22], [x + w - 22, y + 22], [x + 22, y + h - 22], [x + w - 22, y + h - 22]]) {
+    ctx.beginPath(); ctx.arc(rx, ry, 5, 0, Math.PI * 2);
+    ctx.fillStyle = PALETTE.gold; ctx.fill();
   }
-  for (let i = 0; i < count / 4; i += 1) {
-    const x = baseX + (rand() - 0.5) * 130 * scale;
-    const y = baseY - (30 + rand() * 105) * scale;
-    const petals = ['#ff7ac8', '#ffb347', '#ff5d5d', '#c4b5fd', '#fde68a'][Math.floor(rand() * 5)];
-    ctx.fillStyle = petals;
-    for (let p = 0; p < 5; p += 1) {
-      const a = (p / 5) * Math.PI * 2;
+  if (!state.safeOpen) {
+    // Spoked wheel handle.
+    const hx = x + 56;
+    const hy = y + 132;
+    ctx.beginPath(); ctx.arc(hx, hy, 40, 0, Math.PI * 2);
+    ctx.strokeStyle = PALETTE.gold; ctx.lineWidth = 7; ctx.stroke();
+    for (let i = 0; i < 3; i++) {
+      const a = i * Math.PI / 3 + 0.4;
       ctx.beginPath();
-      ctx.ellipse(x + Math.cos(a) * 7 * scale, y + Math.sin(a) * 7 * scale,
-        7 * scale, 4.4 * scale, a, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.moveTo(hx - Math.cos(a) * 38, hy - Math.sin(a) * 38);
+      ctx.lineTo(hx + Math.cos(a) * 38, hy + Math.sin(a) * 38);
+      ctx.strokeStyle = PALETTE.goldDark; ctx.lineWidth = 6; ctx.stroke();
     }
-    ctx.fillStyle = '#fff3b0';
-    ctx.beginPath(); ctx.arc(x, y, 3.4 * scale, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(hx, hy, 11, 0, Math.PI * 2);
+    ctx.fillStyle = PALETTE.goldLight; ctx.fill();
+    drawSafeKeypadFace(ctx, state, now);
+  } else {
+    ctx.fillStyle = '#08181a';
+    roundRect(ctx, x + 24, y + 58, w - 48, h - 140, 10); ctx.fill();
+    ctx.strokeStyle = PALETTE.goldDark; ctx.lineWidth = 2; ctx.stroke();
+    const glow = ctx.createRadialGradient(x + w / 2, y + 150, 10, x + w / 2, y + 150, 110);
+    glow.addColorStop(0, 'rgba(255,220,150,0.4)');
+    glow.addColorStop(1, 'rgba(255,220,150,0)');
+    ctx.fillStyle = glow;
+    ctx.fillRect(x + 24, y + 58, w - 48, h - 140);
+    drawItemIcon(ctx, 'magnifier', x + 62, y + 140, 34, now);
+    drawItemIcon(ctx, 'postcard', x + 140, y + 140, 34, now);
+    ctx.font = 'italic 15px Georgia, serif';
+    ctx.fillStyle = PALETTE.cream;
+    ctx.fillText('magnifier + postcard taken', x + w / 2, y + 206);
   }
-}
-
-function drawHangingLamp(ctx, x, y, sway) {
-  ctx.strokeStyle = 'rgba(20,16,8,.9)';
-  ctx.lineWidth = 3;
-  ctx.beginPath(); ctx.moveTo(x, 40); ctx.lineTo(x + sway, y); ctx.stroke();
-  const glow = ctx.createRadialGradient(x + sway, y + 16, 4, x + sway, y + 16, 118);
-  glow.addColorStop(0, 'rgba(255,196,86,.85)');
-  glow.addColorStop(0.35, 'rgba(255,160,60,.32)');
-  glow.addColorStop(1, 'rgba(255,160,60,0)');
-  ctx.fillStyle = glow;
-  ctx.fillRect(x + sway - 120, y - 104, 240, 240);
-  ctx.fillStyle = '#3a2a12';
-  ctx.beginPath();
-  ctx.moveTo(x + sway - 30, y + 12); ctx.lineTo(x + sway + 30, y + 12);
-  ctx.lineTo(x + sway + 13, y - 16); ctx.lineTo(x + sway - 13, y - 16);
-  ctx.closePath(); ctx.fill();
-  ctx.fillStyle = '#ffd97a';
-  ctx.beginPath(); ctx.arc(x + sway, y + 18, 13, 0, Math.PI * 2); ctx.fill();
-  ctx.fillStyle = '#fff6d8';
-  ctx.beginPath(); ctx.arc(x + sway, y + 18, 6, 0, Math.PI * 2); ctx.fill();
-}
-
-function drawSeedCabinet(ctx, state) {
-  const x = 42; const y = 214; const w = 196; const h = 312;
-  ctx.save();
-  ctx.shadowColor = 'rgba(0,0,0,.6)'; ctx.shadowBlur = 18; ctx.shadowOffsetY = 8;
-  const wood = ctx.createLinearGradient(x, y, x + w, y + h);
-  wood.addColorStop(0, '#7a4a22'); wood.addColorStop(0.5, '#5d3517'); wood.addColorStop(1, '#3d2210');
-  roundedRect(ctx, x, y, w, h, 10); ctx.fillStyle = wood; ctx.fill();
-  ctx.shadowBlur = 0; ctx.shadowColor = 'transparent'; ctx.shadowOffsetX = 0; ctx.shadowOffsetY = 0;
-  ctx.strokeStyle = '#c98d4b'; ctx.lineWidth = 3; ctx.stroke();
-  // Glass doors with seed jars inside.
-  [x + 14, x + w / 2 + 5].forEach((doorX) => {
-    const glass = ctx.createLinearGradient(doorX, y + 16, doorX + 82, y + h - 16);
-    glass.addColorStop(0, 'rgba(190,240,235,.34)');
-    glass.addColorStop(0.5, 'rgba(120,200,190,.14)');
-    glass.addColorStop(1, 'rgba(70,140,130,.30)');
-    roundedRect(ctx, doorX, y + 16, 80, h - 32, 6);
-    ctx.fillStyle = glass; ctx.fill();
-    ctx.strokeStyle = 'rgba(255,220,160,.65)'; ctx.lineWidth = 2; ctx.stroke();
-  });
-  const jarColors = ['#ffb347', '#ff7ac8', '#8be28b', '#7dd3fc', '#fca5a5', '#fde68a'];
-  for (let shelf = 0; shelf < 3; shelf += 1) {
-    const shelfY = y + 96 + shelf * 82;
-    ctx.fillStyle = '#2c1a0b'; ctx.fillRect(x + 14, shelfY + 34, w - 28, 7);
-    for (let jar = 0; jar < 4; jar += 1) {
-      const jx = x + 30 + jar * 42;
-      roundedRect(ctx, jx, shelfY - 8, 30, 42, 6);
-      ctx.fillStyle = 'rgba(230,250,245,.28)'; ctx.fill();
-      ctx.fillStyle = jarColors[(shelf * 4 + jar) % jarColors.length];
-      ctx.beginPath(); ctx.ellipse(jx + 15, shelfY + 22, 11, 9, 0, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = '#8a5a2b'; ctx.fillRect(jx + 3, shelfY - 14, 24, 8);
-    }
-  }
-  if (state.lock1PadlockOpen) {
-    ctx.fillStyle = 'rgba(255,214,110,.20)';
-    roundedRect(ctx, x + 8, y + 8, w - 16, h - 16, 9); ctx.fill();
-  }
-  // Big padlock, centre of the doors.
-  const px = x + w / 2; const py = y + 168;
-  ctx.strokeStyle = state.lock1PadlockOpen ? '#a7f3c9' : '#e8eef4';
-  ctx.lineWidth = 9;
-  ctx.beginPath();
-  ctx.arc(px, py - 26, 27, Math.PI, state.lock1PadlockOpen ? Math.PI * 1.72 : Math.PI * 2);
-  ctx.stroke();
-  const brass = ctx.createLinearGradient(px - 38, py - 28, px + 38, py + 46);
-  brass.addColorStop(0, '#ffe08a'); brass.addColorStop(0.5, '#d99a2b'); brass.addColorStop(1, '#9a6212');
-  roundedRect(ctx, px - 40, py - 28, 80, 76, 12);
-  ctx.fillStyle = brass; ctx.fill();
-  ctx.strokeStyle = '#6b4308'; ctx.lineWidth = 2.5; ctx.stroke();
-  ctx.fillStyle = '#2b1c05';
-  ctx.beginPath(); ctx.arc(px, py + 2, 9, 0, Math.PI * 2); ctx.fill();
-  ctx.fillRect(px - 4, py + 4, 8, 20);
-  ctx.font = '800 15px Georgia, serif'; ctx.textAlign = 'center';
-  ctx.fillStyle = '#fff3cf';
-  ctx.fillText(state.lock1PadlockOpen ? 'OPEN' : '4 DIGITS', px, py + 66);
-  ctx.restore();
-  labelPill(ctx, x + w / 2, y - 26, state.lock1PadlockOpen ? '✓ LOCK 1 · CABINET' : 'LOCK 1 · CABINET',
-    state.lock1PadlockOpen ? '#146c43' : '#8a4b12');
-}
-
-function drawBloomChartPoster(ctx) {
-  const x = 262; const y = 122; const w = 200; const h = 264;
-  ctx.save();
-  ctx.shadowColor = 'rgba(0,0,0,.55)'; ctx.shadowBlur = 14; ctx.shadowOffsetY = 6;
-  const paper = ctx.createLinearGradient(x, y, x, y + h);
-  paper.addColorStop(0, '#fff6dc'); paper.addColorStop(1, '#f3dfae');
-  roundedRect(ctx, x, y, w, h, 8); ctx.fillStyle = paper; ctx.fill();
-  ctx.shadowBlur = 0; ctx.shadowColor = 'transparent'; ctx.shadowOffsetX = 0; ctx.shadowOffsetY = 0;
-  ctx.strokeStyle = '#9a6a2f'; ctx.lineWidth = 3; ctx.stroke();
-  ctx.fillStyle = '#5b3a12'; ctx.textAlign = 'center';
-  ctx.font = '900 24px Georgia, serif';
-  ctx.fillText('BLOOM CHART', x + w / 2, y + 34);
-  ctx.font = '700 13.5px Georgia, serif';
-  ctx.fillStyle = '#7a5320';
-  ctx.fillText('clue in plain sight — count', x + w / 2, y + 56);
-  ctx.fillText('the grid each stem climbs', x + w / 2, y + 74);
-  // Grid: 9 rows, stems rise to their clue height.
-  const gridX = x + 22; const gridY = y + 88; const gridW = w - 44; const gridH = 128;
-  const rowH = gridH / 9;
-  ctx.strokeStyle = 'rgba(120,90,40,.35)'; ctx.lineWidth = 1;
-  for (let r = 0; r <= 9; r += 1) {
-    ctx.beginPath(); ctx.moveTo(gridX, gridY + r * rowH); ctx.lineTo(gridX + gridW, gridY + r * rowH); ctx.stroke();
-  }
-  BLOOM_CHART_STEMS.forEach((stem, i) => {
-    const sx = gridX + 22 + i * ((gridW - 36) / 3);
-    const topY = gridY + gridH - stem.gridHeight * rowH;
-    ctx.strokeStyle = '#2e7d46'; ctx.lineWidth = 5;
-    ctx.beginPath(); ctx.moveTo(sx, gridY + gridH);
-    ctx.quadraticCurveTo(sx + 6, (topY + gridY + gridH) / 2, sx, topY + 12); ctx.stroke();
-    drawLeaf(ctx, sx, gridY + gridH - stem.gridHeight * rowH * 0.45, 30, -0.7, 140);
-    ctx.fillStyle = stem.petal;
-    for (let p = 0; p < 6; p += 1) {
-      const a = (p / 6) * Math.PI * 2;
-      ctx.beginPath();
-      ctx.ellipse(sx + Math.cos(a) * 11, topY + Math.sin(a) * 11, 11, 7, a, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    ctx.fillStyle = '#fff3b0';
-    ctx.beginPath(); ctx.arc(sx, topY, 6, 0, Math.PI * 2); ctx.fill();
-    ctx.font = '800 13.5px Georgia, serif'; ctx.fillStyle = '#5b3a12';
-    ctx.fillText(stem.flower, sx, y + h - 26);
-    ctx.font = '900 21px Georgia, serif'; ctx.fillStyle = '#b3541e';
-    ctx.fillText(`= ${stem.gridHeight}`, sx, y + h - 4);
-  });
+  drawPlaque(ctx, x + w / 2, y + h - 80, '2 · SAFE KEYPAD', state.safeOpen);
   ctx.restore();
 }
 
-function drawPottingBench(ctx, state, rand) {
-  const x = 256; const y = 470; const w = 216;
+function drawSafeKeypadFace(ctx, state, now) {
+  const { x, y, w } = SAFE_KEYPAD;
   ctx.save();
-  ctx.shadowColor = 'rgba(0,0,0,.55)'; ctx.shadowBlur = 14; ctx.shadowOffsetY = 7;
-  const wood = ctx.createLinearGradient(x, y, x, y + 120);
-  wood.addColorStop(0, '#8a5a2e'); wood.addColorStop(1, '#4c2c12');
-  roundedRect(ctx, x, y, w, 26, 5); ctx.fillStyle = wood; ctx.fill();
-  ctx.shadowBlur = 0; ctx.shadowColor = 'transparent'; ctx.shadowOffsetX = 0; ctx.shadowOffsetY = 0;
-  ctx.fillStyle = '#3d2210';
-  ctx.fillRect(x + 12, y + 26, 16, 96); ctx.fillRect(x + w - 28, y + 26, 16, 96);
-  // Drawer with brass knob; glows once the key has opened it.
-  roundedRect(ctx, x + 42, y + 36, w - 84, 52, 7);
-  ctx.fillStyle = state.benchDrawerOpen ? '#a06a34' : '#6b421e'; ctx.fill();
-  ctx.strokeStyle = '#d9a45b'; ctx.lineWidth = 2.4; ctx.stroke();
-  ctx.fillStyle = '#ffd97a';
-  ctx.beginPath(); ctx.arc(x + w / 2, y + 62, 9, 0, Math.PI * 2); ctx.fill();
-  ctx.font = '800 15px Georgia, serif'; ctx.textAlign = 'center'; ctx.fillStyle = '#ffe9bd';
-  ctx.fillText(state.benchDrawerOpen ? 'DRAWER OPEN' : 'KEY DRAWER', x + w / 2, y + 108);
-  // Terracotta pots and tools on top.
-  [[x + 34, '#c65b32'], [x + 92, '#d97b4a'], [x + 168, '#b34a28']].forEach(([px, color]) => {
-    ctx.fillStyle = color;
-    ctx.beginPath();
-    ctx.moveTo(px - 24, y - 2); ctx.lineTo(px + 24, y - 2);
-    ctx.lineTo(px + 16, y - 38); ctx.lineTo(px - 16, y - 38);
-    ctx.closePath(); ctx.fill();
-    ctx.fillRect(px - 27, y - 46, 54, 10);
-    drawPlantCluster(ctx, rand, px, y - 44, 0.3, 6);
-  });
-  ctx.restore();
-}
-
-function drawFountainAndStatue(ctx, state, t) {
-  const cx = 632;
-  // Stone statue behind the fountain, arms raised to the moon.
-  ctx.save();
-  const stone = ctx.createLinearGradient(cx - 40, 250, cx + 40, 470);
-  stone.addColorStop(0, '#cfe3e2'); stone.addColorStop(1, '#7fa3a5');
-  ctx.fillStyle = stone;
-  ctx.beginPath(); ctx.arc(cx, 282, 24, 0, Math.PI * 2); ctx.fill();
-  ctx.fillStyle = '#5f8f96';
-  ctx.beginPath(); ctx.arc(cx, 268, 23, Math.PI, Math.PI * 2); ctx.fill();
-  ctx.beginPath(); ctx.arc(cx, 248, 10, 0, Math.PI * 2); ctx.fill();
-  ctx.fillStyle = '#d9a45b';
-  for (let i = 0; i < 7; i += 1) {
-    const a = Math.PI + (i / 6) * Math.PI;
-    ctx.beginPath();
-    ctx.ellipse(cx + Math.cos(a) * 24, 272 + Math.sin(a) * 16, 6, 3.4, a, 0, Math.PI * 2);
-    ctx.fill();
+  ctx.fillStyle = '#0a1c1e';
+  roundRect(ctx, x, y, w, 132, 9); ctx.fill();
+  ctx.strokeStyle = state.keypadPowered ? PALETTE.peacockLight : '#39585c';
+  ctx.lineWidth = 2.4; ctx.stroke();
+  // Display.
+  ctx.fillStyle = state.keypadPowered ? '#123f33' : '#10181a';
+  roundRect(ctx, x + 8, y + 8, w - 16, 26, 5); ctx.fill();
+  ctx.font = '700 17px "Courier New", monospace';
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillStyle = state.keypadPowered ? '#7dffc9' : '#4a5a5c';
+  const shown = state.keypadPowered
+    ? (state.keypadEntry.padEnd(4, '·').split('').join(' '))
+    : '— — — —';
+  ctx.fillText(shown, x + w / 2, y + 22);
+  // Digit keys.
+  ctx.font = '700 14px Georgia, serif';
+  for (let i = 0; i < 9; i++) {
+    const kx = x + 8 + (i % 3) * 22;
+    const ky = y + 42 + Math.floor(i / 3) * 26;
+    ctx.fillStyle = state.keypadPowered ? '#1d4a44' : '#16282b';
+    roundRect(ctx, kx, ky, 18, 21, 4); ctx.fill();
+    ctx.strokeStyle = 'rgba(238,221,154,0.5)'; ctx.lineWidth = 1.2; ctx.stroke();
+    ctx.fillStyle = state.keypadPowered ? PALETTE.cream : '#6d8582';
+    ctx.fillText(String(i + 1), kx + 9, ky + 11);
   }
-  ctx.beginPath();
-  ctx.moveTo(cx - 20, 308); ctx.quadraticCurveTo(cx - 66, 262, cx - 84, 218);
-  ctx.lineTo(cx - 66, 210); ctx.quadraticCurveTo(cx - 40, 256, cx - 12, 292);
-  ctx.lineTo(cx + 12, 292); ctx.quadraticCurveTo(cx + 40, 256, cx + 66, 210);
-  ctx.lineTo(cx + 84, 218); ctx.quadraticCurveTo(cx + 66, 262, cx + 20, 308);
-  ctx.quadraticCurveTo(cx + 30, 400, cx + 38, 462); ctx.lineTo(cx - 38, 462);
-  ctx.quadraticCurveTo(cx - 30, 400, cx - 20, 308);
-  ctx.closePath(); ctx.fill();
-  ctx.strokeStyle = 'rgba(40,80,85,.5)'; ctx.lineWidth = 2;
-  [340, 380, 420].forEach((y) => {
-    ctx.beginPath(); ctx.moveTo(cx - 26, y); ctx.quadraticCurveTo(cx, y + 14, cx + 26, y); ctx.stroke();
-  });
-  ctx.restore();
-  // Tiered fountain basin.
-  ctx.save();
-  ctx.shadowColor = 'rgba(0,0,0,.55)'; ctx.shadowBlur = 16; ctx.shadowOffsetY = 8;
-  const basin = ctx.createLinearGradient(cx - 130, 470, cx + 130, 600);
-  basin.addColorStop(0, '#9fc6c9'); basin.addColorStop(0.5, '#5f8f96'); basin.addColorStop(1, '#33565e');
-  ctx.beginPath(); ctx.ellipse(cx, 548, 132, 42, 0, 0, Math.PI * 2);
-  ctx.fillStyle = basin; ctx.fill();
-  ctx.shadowBlur = 0; ctx.shadowColor = 'transparent'; ctx.shadowOffsetX = 0; ctx.shadowOffsetY = 0;
-  ctx.beginPath(); ctx.ellipse(cx, 536, 124, 36, 0, 0, Math.PI * 2);
-  const water = ctx.createRadialGradient(cx, 530, 8, cx, 536, 124);
-  water.addColorStop(0, '#b8f1ff'); water.addColorStop(0.6, '#3fa7c4'); water.addColorStop(1, '#17607e');
-  ctx.fillStyle = water; ctx.fill();
-  ctx.strokeStyle = 'rgba(230,255,255,.75)'; ctx.lineWidth = 2.4;
-  [0.42, 0.68, 0.9].forEach((scale, i) => {
-    ctx.beginPath();
-    ctx.ellipse(cx, 536, 124 * scale, 36 * scale, 0,
-      t * (0.4 + i * 0.17), t * (0.4 + i * 0.17) + Math.PI * 1.25);
-    ctx.stroke();
-  });
-  ctx.fillStyle = '#7fa8ad';
-  ctx.fillRect(cx - 13, 452, 26, 84);
-  ctx.beginPath(); ctx.ellipse(cx, 452, 58, 17, 0, 0, Math.PI * 2); ctx.fill();
-  ctx.beginPath(); ctx.ellipse(cx, 448, 52, 14, 0, 0, Math.PI * 2);
-  ctx.fillStyle = '#7fd4ea'; ctx.fill();
-  // Falling water arcs.
-  ctx.strokeStyle = 'rgba(190,240,255,.85)'; ctx.lineWidth = 3.4;
-  [-46, -22, 22, 46].forEach((dx) => {
-    ctx.beginPath();
-    ctx.moveTo(cx + dx * 0.4, 414);
-    ctx.quadraticCurveTo(cx + dx, 452, cx + dx * 1.9, 532);
-    ctx.stroke();
-  });
-  ctx.beginPath(); ctx.moveTo(cx, 452); ctx.lineTo(cx, 398); ctx.stroke();
-  ctx.fillStyle = '#dff7ff';
-  ctx.beginPath(); ctx.arc(cx, 392, 9 + Math.sin(t * 3) * 1.6, 0, Math.PI * 2); ctx.fill();
-  // Lily pads and a pink lotus.
-  [[cx - 74, 548], [cx + 66, 556], [cx + 18, 524]].forEach(([x, y]) => {
-    ctx.fillStyle = '#2e9e5b';
-    ctx.beginPath(); ctx.ellipse(x, y, 24, 9, 0.2, 0, Math.PI * 2); ctx.fill();
-  });
-  ctx.fillStyle = '#ff9ecf';
-  for (let p = -2; p <= 2; p += 1) {
-    ctx.beginPath();
-    ctx.ellipse(cx - 74 + p * 8, 536 - Math.abs(p) * -2, 8, 13, p * 0.45, 0, Math.PI * 2);
-    ctx.fill();
-  }
-  ctx.restore();
-
-}
-
-function drawFireflyJars(ctx, state, rand, t) {
-  const y = 318;
-  ctx.fillStyle = '#2c1a0b';
-  ctx.fillRect(442, y + 52, 176, 10);
-  ctx.fillRect(672, y + 52, 176, 10);
-  const jarXs = [458, 546, 688, 776];
-  FIREFLY_JARS.forEach((jar, i) => {
-    const x = jarXs[i];
-    roundedRect(ctx, x, y - 6, 58, 60, 12);
-    ctx.fillStyle = state.moonflowerBloomed ? 'rgba(255,226,140,.30)' : 'rgba(200,235,240,.16)';
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(235,255,250,.8)'; ctx.lineWidth = 2.2; ctx.stroke();
-    ctx.fillStyle = '#8a5a2b'; ctx.fillRect(x + 8, y - 16, 42, 12);
-    const lit = state.moonflowerBloomed ? jar.litFireflies : 0;
-    for (let f = 0; f < 9; f += 1) {
-      const fx = x + 10 + rand() * 38;
-      const fy = y + 6 + rand() * 40 + Math.sin(t * 2 + f * 1.7 + i) * 2.4;
-      if (f < lit) {
-        const glow = ctx.createRadialGradient(fx, fy, 0, fx, fy, 13);
-        glow.addColorStop(0, 'rgba(255,240,150,1)');
-        glow.addColorStop(1, 'rgba(255,240,150,0)');
-        ctx.fillStyle = glow;
-        ctx.beginPath(); ctx.arc(fx, fy, 13, 0, Math.PI * 2); ctx.fill();
-        ctx.fillStyle = '#fff7b0';
-        ctx.beginPath(); ctx.arc(fx, fy, 3.2, 0, Math.PI * 2); ctx.fill();
-      } else {
-        ctx.fillStyle = 'rgba(180,210,200,.4)';
-        ctx.beginPath(); ctx.arc(fx, fy, 2.2, 0, Math.PI * 2); ctx.fill();
-      }
-    }
-    ctx.font = '800 14px Georgia, serif'; ctx.textAlign = 'center';
-    ctx.fillStyle = '#ffeec2';
-    ctx.fillText(jar.jar.replace(' jar', '').toUpperCase(), x + 29, y - 24);
-    if (state.moonflowerBloomed) {
-      ctx.font = '900 24px Georgia, serif'; ctx.fillStyle = '#7c4a03';
-      ctx.fillText(String(jar.litFireflies), x + 29, y + 50);
-    }
-  });
-}
-
-function drawMoonflower(ctx, state, rand) {
-  const x = 895; const baseY = 448;
-  ctx.fillStyle = '#a34a28';
-  ctx.beginPath();
-  ctx.moveTo(x - 46, baseY); ctx.lineTo(x + 46, baseY);
-  ctx.lineTo(x + 34, baseY - 66); ctx.lineTo(x - 34, baseY - 66);
-  ctx.closePath(); ctx.fill();
-  ctx.fillStyle = '#c65b32'; ctx.fillRect(x - 50, baseY - 80, 100, 16);
-  drawPlantCluster(ctx, rand, x, baseY - 76, 0.85, 12);
-  const blooms = state.moonflowerBloomed
-    ? [[x - 52, baseY - 168], [x + 6, baseY - 196], [x + 58, baseY - 160]]
-    : [[x + 6, baseY - 176]];
-  blooms.forEach(([bx, by]) => {
-    if (state.moonflowerBloomed) {
-      const glow = ctx.createRadialGradient(bx, by, 2, bx, by, 62);
-      glow.addColorStop(0, 'rgba(230,245,255,.95)');
-      glow.addColorStop(0.4, 'rgba(170,215,255,.4)');
-      glow.addColorStop(1, 'rgba(170,215,255,0)');
-      ctx.fillStyle = glow;
-      ctx.beginPath(); ctx.arc(bx, by, 62, 0, Math.PI * 2); ctx.fill();
-    }
-    for (let p = 0; p < 7; p += 1) {
-      const a = (p / 7) * Math.PI * 2;
-      ctx.fillStyle = state.moonflowerBloomed ? '#f4fbff' : '#9db8a8';
-      ctx.beginPath();
-      ctx.ellipse(bx + Math.cos(a) * 17, by + Math.sin(a) * 17,
-        state.moonflowerBloomed ? 19 : 11, state.moonflowerBloomed ? 10 : 6, a, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    ctx.fillStyle = state.moonflowerBloomed ? '#ffd94d' : '#6d8a76';
-    ctx.beginPath(); ctx.arc(bx, by, 8, 0, Math.PI * 2); ctx.fill();
-  });
-  labelPill(ctx, x - 62, baseY - 238, state.moonflowerBloomed ? 'MOONFLOWER ✓' : 'DRY MOONFLOWER',
-    state.moonflowerBloomed ? '#17557c' : '#3f5a4a');
-}
-
-function drawKeypadBox(ctx, state) {
-  const x = 772; const y = 470; const w = 148; const h = 124;
-  ctx.save();
-  ctx.shadowColor = 'rgba(0,0,0,.6)'; ctx.shadowBlur = 16; ctx.shadowOffsetY = 7;
-  const iron = ctx.createLinearGradient(x, y, x + w, y + h);
-  iron.addColorStop(0, '#3d5a66'); iron.addColorStop(0.5, '#22363f'); iron.addColorStop(1, '#101e26');
-  roundedRect(ctx, x, y, w, h, 12); ctx.fillStyle = iron; ctx.fill();
-  ctx.shadowBlur = 0; ctx.shadowColor = 'transparent'; ctx.shadowOffsetX = 0; ctx.shadowOffsetY = 0;
-  ctx.strokeStyle = '#9fd8e8'; ctx.lineWidth = 2.6; ctx.stroke();
-  [[x + 12, y + 12], [x + w - 12, y + 12], [x + 12, y + h - 12], [x + w - 12, y + h - 12]].forEach(([rx, ry]) => {
-    ctx.fillStyle = '#cfe8f2'; ctx.beginPath(); ctx.arc(rx, ry, 4.4, 0, Math.PI * 2); ctx.fill();
-  });
-  // Display strip.
-  roundedRect(ctx, x + 22, y + 14, w - 44, 30, 6);
-  ctx.fillStyle = state.lock2KeypadOpen ? '#14532d' : (state.moonflowerBloomed ? '#7c2d12' : '#1f2937');
+  const pulse = state.keypadPowered ? 0.6 + Math.sin(now / 300) * 0.4 : 0.25;
+  ctx.beginPath(); ctx.arc(x + w / 2, y + 124, 4.5, 0, Math.PI * 2);
+  ctx.fillStyle = state.keypadPowered ? `rgba(125,255,201,${pulse})` : '#39585c';
   ctx.fill();
-  ctx.font = '900 19px "Courier New", monospace'; ctx.textAlign = 'center';
-  ctx.fillStyle = state.lock2KeypadOpen ? '#86efac' : '#ffd94d';
-  ctx.fillText(state.lock2KeypadOpen ? 'OPEN ✓' : (state.moonflowerBloomed ? 'ENTER CODE' : 'NO SIGNAL'), x + w / 2, y + 36);
-  // 3x4 keypad grid, readable in the cover.
-  const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'C', '0', '✓'];
-  keys.forEach((key, i) => {
-    const kx = x + 24 + (i % 3) * 36;
-    const ky = y + 54 + Math.floor(i / 3) * 17;
-    roundedRect(ctx, kx, ky, 30, 14, 4);
-    ctx.fillStyle = key === '✓' ? '#22c55e' : '#e8f4f8';
-    ctx.fill();
-    ctx.font = '900 12px Georgia, serif'; ctx.fillStyle = '#12303c';
-    ctx.fillText(key, kx + 15, ky + 11);
-  });
   ctx.restore();
-  labelPill(ctx, x + w / 2, y - 22, state.lock2KeypadOpen ? '✓ LOCK 2 · KEYPAD BOX' : 'LOCK 2 · KEYPAD BOX',
-    state.lock2KeypadOpen ? '#146c43' : '#8a4b12');
 }
 
-const DIAL_GLYPHS = { leaf: '🌿', moon: '☾', drop: '💧', star: '★' };
-
-function drawSymbolDial(ctx, x, y, symbol, lit) {
-  const ring = ctx.createRadialGradient(x - 8, y - 10, 4, x, y, 34);
-  ring.addColorStop(0, lit ? '#ffe9a8' : '#d7e6ea');
-  ring.addColorStop(0.65, lit ? '#c98d2b' : '#6d8a96');
-  ring.addColorStop(1, '#2c454f');
-  ctx.beginPath(); ctx.arc(x, y, 32, 0, Math.PI * 2);
-  ctx.fillStyle = ring; ctx.fill();
-  ctx.strokeStyle = '#0e222b'; ctx.lineWidth = 3; ctx.stroke();
-  ctx.beginPath(); ctx.arc(x, y, 23, 0, Math.PI * 2);
-  ctx.fillStyle = '#10262f'; ctx.fill();
-  ctx.font = '26px Georgia, serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  ctx.fillStyle = '#ffd94d';
-  ctx.fillText(DIAL_GLYPHS[symbol], x, y + 1);
-  ctx.textBaseline = 'alphabetic';
-}
-
-function drawArchedDoor(ctx, state) {
-  const x = 962; const y = 150; const w = 240; const h = 452;
+function drawExitDoor(ctx, state, now) {
+  const { x, y, w, h } = PROPS.door;
   ctx.save();
-  // Rose window above the door: four stained panes, the dial symbols.
-  const roseX = x + w / 2; const roseY = y - 6;
-  ctx.beginPath(); ctx.arc(roseX, roseY, 56, 0, Math.PI * 2);
-  ctx.fillStyle = '#1b2f4a'; ctx.fill();
-  ctx.strokeStyle = '#d9a45b'; ctx.lineWidth = 5; ctx.stroke();
-  const paneColors = ['#34d399', '#fbbf24', '#38bdf8', '#f472b6'];
-  ['leaf', 'moon', 'drop', 'star'].forEach((symbol, i) => {
-    const a = (i / 4) * Math.PI * 2 - Math.PI / 2;
-    const px = roseX + Math.cos(a) * 30;
-    const py = roseY + Math.sin(a) * 30;
-    ctx.beginPath(); ctx.arc(px, py, 23, 0, Math.PI * 2);
-    ctx.fillStyle = paneColors[i]; ctx.globalAlpha = 0.88; ctx.fill();
-    ctx.globalAlpha = 1;
-    ctx.font = '24px Georgia, serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillStyle = '#10222e';
-    ctx.fillText(DIAL_GLYPHS[symbol], px, py + 1);
-  });
-  ctx.textBaseline = 'alphabetic';
-  // Door body: arched iron with riveted bands, or open to dawn light.
-  ctx.shadowColor = 'rgba(0,0,0,.65)'; ctx.shadowBlur = 20; ctx.shadowOffsetY = 9;
+  ctx.translate(shakeOffset(state, 'door', now), 0);
+  // Deco sunburst above the arch.
+  ctx.save();
+  ctx.translate(x + w / 2, y + 66);
+  for (let i = 0; i < 9; i++) {
+    const a = Math.PI + (i / 8) * Math.PI;
+    ctx.beginPath();
+    ctx.moveTo(Math.cos(a) * 118, Math.sin(a) * 118);
+    ctx.lineTo(Math.cos(a) * 152, Math.sin(a) * 152);
+    ctx.strokeStyle = 'rgba(201,162,75,0.65)';
+    ctx.lineWidth = 5; ctx.lineCap = 'round'; ctx.stroke();
+  }
+  ctx.restore();
+  // Frame with arched top.
   ctx.beginPath();
   ctx.moveTo(x, y + h);
-  ctx.lineTo(x, y + 110);
+  ctx.lineTo(x, y + 92);
   ctx.quadraticCurveTo(x, y, x + w / 2, y);
-  ctx.quadraticCurveTo(x + w, y, x + w, y + 110);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + 92);
   ctx.lineTo(x + w, y + h);
   ctx.closePath();
-  if (state.lock3DoorOpen) {
-    const dawn = ctx.createLinearGradient(x, y, x, y + h);
-    dawn.addColorStop(0, '#fff7cf'); dawn.addColorStop(0.55, '#ffd97a'); dawn.addColorStop(1, '#7fd8a4');
-    ctx.fillStyle = dawn;
+  const frame = ctx.createLinearGradient(x, y, x + w, y);
+  frame.addColorStop(0, '#8a6a24');
+  frame.addColorStop(0.5, PALETTE.gold);
+  frame.addColorStop(1, '#8a6a24');
+  ctx.fillStyle = frame; ctx.fill();
+  const ix = x + 16;
+  const iw = w - 32;
+  ctx.beginPath();
+  ctx.moveTo(ix, y + h);
+  ctx.lineTo(ix, y + 96);
+  ctx.quadraticCurveTo(ix, y + 16, x + w / 2, y + 16);
+  ctx.quadraticCurveTo(ix + iw, y + 16, ix + iw, y + 96);
+  ctx.lineTo(ix + iw, y + h);
+  ctx.closePath();
+  if (state.escaped) {
+    const hall = ctx.createLinearGradient(0, y, 0, y + h);
+    hall.addColorStop(0, '#ffe9b0');
+    hall.addColorStop(1, '#c98a3a');
+    ctx.fillStyle = hall; ctx.fill();
+    ctx.fillStyle = 'rgba(110,31,46,0.85)';
+    ctx.fillRect(ix, y + h - 90, iw, 90);
+    ctx.fillStyle = 'rgba(255,255,255,0.75)';
+    ctx.font = '700 30px Georgia, serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('✦ ESCAPE ✦', x + w / 2, y + 190);
   } else {
-    const iron = ctx.createLinearGradient(x, y, x + w, y + h);
-    iron.addColorStop(0, '#2e6b5e'); iron.addColorStop(0.5, '#17453c'); iron.addColorStop(1, '#0a2a24');
-    ctx.fillStyle = iron;
+    const doorGrad = ctx.createLinearGradient(ix, y, ix + iw, y);
+    doorGrad.addColorStop(0, '#571826');
+    doorGrad.addColorStop(0.5, '#82283c');
+    doorGrad.addColorStop(1, '#4c1421');
+    ctx.fillStyle = doorGrad; ctx.fill();
+    // Double-door seam and panels.
+    ctx.strokeStyle = 'rgba(0,0,0,0.45)'; ctx.lineWidth = 4;
+    ctx.beginPath(); ctx.moveTo(x + w / 2, y + 30); ctx.lineTo(x + w / 2, y + h); ctx.stroke();
+    ctx.strokeStyle = 'rgba(238,221,154,0.55)'; ctx.lineWidth = 2.4;
+    for (const px of [ix + 18, x + w / 2 + 18]) {
+      roundRect(ctx, px, y + 84, iw / 2 - 36, 120, 10); ctx.stroke();
+      roundRect(ctx, px, y + 292, iw / 2 - 36, 118, 10); ctx.stroke();
+    }
+    drawSymbol(ctx, 'fan', x + w / 2, y + 108, 40);
+    // The four feather dials.
+    DIAL_CENTERS.forEach((dial, i) => {
+      ctx.beginPath(); ctx.arc(dial.x, dial.y, dial.r + 5, 0, Math.PI * 2);
+      ctx.fillStyle = '#2a1c10'; ctx.fill();
+      ctx.strokeStyle = PALETTE.gold; ctx.lineWidth = 3; ctx.stroke();
+      ctx.beginPath(); ctx.arc(dial.x, dial.y, dial.r - 3, 0, Math.PI * 2);
+      const face = ctx.createRadialGradient(dial.x - 8, dial.y - 10, 4, dial.x, dial.y, dial.r);
+      face.addColorStop(0, '#f7ecd2');
+      face.addColorStop(1, '#d9c08a');
+      ctx.fillStyle = face; ctx.fill();
+      drawSymbol(ctx, state.dialSymbols[i], dial.x, dial.y, 17);
+      ctx.beginPath();
+      ctx.moveTo(dial.x, dial.y - dial.r - 2);
+      ctx.lineTo(dial.x - 6, dial.y - dial.r - 13);
+      ctx.lineTo(dial.x + 6, dial.y - dial.r - 13);
+      ctx.closePath();
+      ctx.fillStyle = PALETTE.goldLight; ctx.fill();
+    });
+    if (!state.waxMelted) {
+      // Burgundy wax seal smeared over the dials.
+      ctx.save();
+      ctx.globalAlpha = 0.92;
+      ctx.fillStyle = '#7c1d30';
+      ctx.beginPath();
+      ctx.ellipse(x + w / 2, 306, 148, 40, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#93263c';
+      for (const [dx, dy, r] of [[-90, 26, 16], [-30, 38, 12], [44, 34, 15], [104, 22, 11], [0, -30, 18]]) {
+        ctx.beginPath(); ctx.arc(x + w / 2 + dx, 306 + dy, r, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.beginPath(); ctx.arc(x + w / 2, 306, 27, 0, Math.PI * 2);
+      ctx.fillStyle = '#5e1222'; ctx.fill();
+      ctx.strokeStyle = PALETTE.goldLight; ctx.lineWidth = 2; ctx.stroke();
+      drawSymbol(ctx, 'feather', x + w / 2, 306, 15);
+      ctx.font = '700 15px Georgia, serif';
+      ctx.fillStyle = PALETTE.cream;
+      ctx.textAlign = 'center';
+      ctx.fillText('WAX SEAL', x + w / 2, 362);
+      ctx.restore();
+    }
+    // Handles.
+    for (const hx of [x + w / 2 - 26, x + w / 2 + 26]) {
+      ctx.beginPath(); ctx.arc(hx, y + 372, 13, 0, Math.PI * 2);
+      ctx.strokeStyle = PALETTE.goldLight; ctx.lineWidth = 5; ctx.stroke();
+    }
   }
-  ctx.fill();
-  ctx.shadowBlur = 0; ctx.shadowColor = 'transparent'; ctx.shadowOffsetX = 0; ctx.shadowOffsetY = 0;
-  ctx.strokeStyle = '#d9a45b'; ctx.lineWidth = 5; ctx.stroke();
-  if (!state.lock3DoorOpen) {
-    ctx.strokeStyle = 'rgba(0,0,0,.4)'; ctx.lineWidth = 3;
-    [y + 150, y + 300, y + 420].forEach((bandY) => {
-      ctx.beginPath(); ctx.moveTo(x + 8, bandY); ctx.lineTo(x + w - 8, bandY); ctx.stroke();
-    });
-    ctx.beginPath(); ctx.moveTo(x + w / 2, y + 26); ctx.lineTo(x + w / 2, y + h - 8); ctx.stroke();
-    // Tiny inscription plaque above the dials.
-    roundedRect(ctx, x + 34, y + 176, w - 68, 34, 8);
-    ctx.fillStyle = state.inscriptionRead ? '#fff3cf' : '#cbb98a'; ctx.fill();
-    ctx.strokeStyle = '#8a6a2f'; ctx.lineWidth = 2; ctx.stroke();
-    ctx.font = '800 14.5px Georgia, serif'; ctx.textAlign = 'center'; ctx.fillStyle = '#5b3a12';
-    ctx.fillText(state.inscriptionRead ? 'LEAF → MOON → DROP → STAR' : 'tiny carving — need 🔍', x + w / 2, y + 198);
-    // Four symbol dials in a row.
-    state.dials.forEach((symbol, i) => {
-      drawSymbolDial(ctx, x + 38 + i * 56, y + 258, symbol, state.inscriptionRead);
-    });
-    ctx.font = '800 15px Georgia, serif'; ctx.fillStyle = '#ffe9bd';
-    ctx.fillText('click dials · then TRY DOOR', x + w / 2, y + 318);
-    // Ring handle.
-    ctx.strokeStyle = '#ffd97a'; ctx.lineWidth = 7;
-    ctx.beginPath(); ctx.arc(x + w - 42, y + 372, 24, 0, Math.PI * 2); ctx.stroke();
-  } else {
-    ctx.fillStyle = 'rgba(255,255,255,.5)';
-    ctx.beginPath();
-    ctx.moveTo(x + 30, y + h); ctx.lineTo(x + w / 2, y + 60); ctx.lineTo(x + w - 30, y + h);
-    ctx.closePath(); ctx.fill();
-    ctx.font = '900 30px Georgia, serif'; ctx.textAlign = 'center'; ctx.fillStyle = '#5b3a12';
-    ctx.fillText('ESCAPED!', x + w / 2, y + 250);
+  drawPlaque(ctx, x + w / 2, y + h - 80, '3 · FEATHER DIALS', state.escaped);
+  ctx.restore();
+}
+
+function drawVanityMirror(ctx, state, now) {
+  const { x, y, w } = PROPS.mirror;
+  ctx.save();
+  // Arched mirror.
+  ctx.beginPath();
+  ctx.moveTo(x + 18, y + 276);
+  ctx.lineTo(x + 18, y + 84);
+  ctx.quadraticCurveTo(x + 18, y, x + w / 2, y);
+  ctx.quadraticCurveTo(x + w - 18, y, x + w - 18, y + 84);
+  ctx.lineTo(x + w - 18, y + 276);
+  ctx.closePath();
+  const glass = ctx.createLinearGradient(x, y, x + w, y + 276);
+  glass.addColorStop(0, '#9fd8d2');
+  glass.addColorStop(0.45, '#3d7f7c');
+  glass.addColorStop(1, '#17494b');
+  ctx.fillStyle = glass; ctx.fill();
+  ctx.strokeStyle = PALETTE.gold; ctx.lineWidth = 6; ctx.stroke();
+  // Reversed room hinted in the glass: door arch + clock, flipped.
+  ctx.save();
+  ctx.globalAlpha = 0.5;
+  ctx.strokeStyle = PALETTE.cream; ctx.lineWidth = 3;
+  ctx.strokeRect(x + 96, y + 92, 52, 150);
+  ctx.beginPath(); ctx.arc(x + 62, y + 108, 24, 0, Math.PI * 2); ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(x + 62, y + 108); ctx.lineTo(x + 50, y + 92);
+  ctx.moveTo(x + 62, y + 108); ctx.lineTo(x + 44, y + 108);
+  ctx.stroke();
+  ctx.restore();
+  ctx.fillStyle = 'rgba(255,255,255,0.28)';
+  ctx.beginPath();
+  ctx.moveTo(x + 44, y + 276); ctx.lineTo(x + 96, y + 30); ctx.lineTo(x + 124, y + 30); ctx.lineTo(x + 78, y + 276);
+  ctx.closePath(); ctx.fill();
+  drawSymbol(ctx, 'eye', x + w / 2, y + 300, 17);
+  // Vanity table with feather vase and perfume bottles.
+  ctx.fillStyle = '#3a2413';
+  ctx.fillRect(x + 4, y + 330, w - 8, 14);
+  ctx.fillRect(x + 16, y + 344, 11, 104);
+  ctx.fillRect(x + w - 27, y + 344, 11, 104);
+  ctx.fillStyle = PALETTE.goldDark;
+  ctx.fillRect(x + 4, y + 330, w - 8, 3);
+  for (let i = 0; i < 5; i++) {
+    const lean = (i - 2) * 0.22;
+    ctx.save();
+    ctx.translate(x + 52, y + 330);
+    ctx.rotate(lean);
+    drawSymbol(ctx, 'feather', 0, -52, 30);
+    ctx.restore();
+  }
+  ctx.beginPath();
+  ctx.moveTo(x + 34, y + 330); ctx.lineTo(x + 42, y + 292); ctx.lineTo(x + 62, y + 292); ctx.lineTo(x + 70, y + 330);
+  ctx.closePath();
+  ctx.fillStyle = PALETTE.eyeBlue; ctx.fill();
+  ctx.strokeStyle = PALETTE.gold; ctx.lineWidth = 2; ctx.stroke();
+  for (const [bx, color] of [[x + 104, PALETTE.burgundy], [x + 132, PALETTE.peacock]]) {
+    ctx.fillStyle = color;
+    roundRect(ctx, bx, y + 296, 22, 34, 5); ctx.fill();
+    ctx.fillStyle = PALETTE.gold;
+    ctx.fillRect(bx + 7, y + 284, 8, 12);
+  }
+  // Lit candle sconce once the wax is melted.
+  if (state.waxMelted) drawItemIcon(ctx, 'candle', x + w - 24, y + 300, 24, now);
+  drawPlaque(ctx, x + w / 2, y + 412, 'VANITY MIRROR');
+  ctx.restore();
+}
+
+function drawRug(ctx) {
+  ctx.save();
+  // Burgundy rug with gold border and peacock-eye pattern.
+  ctx.beginPath(); ctx.ellipse(640, 562, 330, 42, 0, 0, Math.PI * 2);
+  ctx.fillStyle = PALETTE.burgundyDark; ctx.fill();
+  ctx.strokeStyle = PALETTE.gold; ctx.lineWidth = 3; ctx.stroke();
+  ctx.beginPath(); ctx.ellipse(640, 562, 296, 33, 0, 0, Math.PI * 2);
+  ctx.fillStyle = PALETTE.burgundy; ctx.fill();
+  ctx.strokeStyle = 'rgba(238,221,154,0.6)'; ctx.lineWidth = 2; ctx.stroke();
+  for (let i = 0; i < 7; i++) {
+    drawSymbol(ctx, 'eye', 430 + i * 70, 562, 13);
   }
   ctx.restore();
-  labelPill(ctx, x + w / 2, y + h - 26, state.lock3DoorOpen ? '✓ LOCK 3 · OPEN' : 'LOCK 3 · DIALS',
-    state.lock3DoorOpen ? '#146c43' : '#8a4b12');
 }
 
-function drawFirefliesAndMist(ctx, rand, t, bloomed) {
-  for (let i = 0; i < (bloomed ? 46 : 22); i += 1) {
-    const x = (rand() * ROOM_WIDTH + Math.sin(t * 0.7 + i * 2.1) * 18 + ROOM_WIDTH) % ROOM_WIDTH;
-    const y = 150 + rand() * 420 + Math.cos(t * 0.9 + i * 1.3) * 12;
-    const glow = ctx.createRadialGradient(x, y, 0, x, y, 12);
-    glow.addColorStop(0, 'rgba(255,240,150,.95)');
-    glow.addColorStop(1, 'rgba(255,240,150,0)');
-    ctx.fillStyle = glow;
-    ctx.beginPath(); ctx.arc(x, y, 12, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#fff7b0';
-    ctx.beginPath(); ctx.arc(x, y, 2.4, 0, Math.PI * 2); ctx.fill();
+function drawHotelCat(ctx, cx, cy, now) {
+  const breathe = Math.sin(now / 620) * 1.6;
+  const tailSway = Math.sin(now / 480) * 9;
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.fillStyle = 'rgba(0,0,0,0.3)';
+  ctx.beginPath(); ctx.ellipse(0, 30, 66, 10, 0, 0, Math.PI * 2); ctx.fill();
+  // Tail curling around.
+  ctx.beginPath();
+  ctx.moveTo(48, 22);
+  ctx.quadraticCurveTo(88, 26, 82 + tailSway, -8);
+  ctx.strokeStyle = '#2b2b33'; ctx.lineWidth = 13; ctx.lineCap = 'round'; ctx.stroke();
+  ctx.beginPath(); ctx.arc(82 + tailSway, -10, 8, 0, Math.PI * 2);
+  ctx.fillStyle = PALETTE.cream; ctx.fill();
+  // Loaf body.
+  ctx.beginPath(); ctx.ellipse(0, 8 + breathe * 0.3, 58, 27 + breathe, 0, 0, Math.PI * 2);
+  const fur = ctx.createLinearGradient(0, -24, 0, 34);
+  fur.addColorStop(0, '#3d3d47');
+  fur.addColorStop(1, '#1d1d24');
+  ctx.fillStyle = fur; ctx.fill();
+  // Gold collar with a peacock-eye tag.
+  ctx.beginPath(); ctx.ellipse(-38, -8, 20, 15, 0.5, 0.2, Math.PI * 1.25);
+  ctx.strokeStyle = PALETTE.gold; ctx.lineWidth = 5; ctx.stroke();
+  drawSymbol(ctx, 'eye', -50, 6, 8);
+  // Head resting, eyes closed in contentment.
+  ctx.beginPath(); ctx.arc(-42, -12, 25, 0, Math.PI * 2);
+  ctx.fillStyle = '#33333d'; ctx.fill();
+  for (const ex of [-58, -28]) {
+    ctx.beginPath();
+    ctx.moveTo(ex, -30); ctx.lineTo(ex + 6, -48); ctx.lineTo(ex + 15, -31);
+    ctx.closePath();
+    ctx.fillStyle = '#33333d'; ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(ex + 4, -33); ctx.lineTo(ex + 7, -43); ctx.lineTo(ex + 11, -33);
+    ctx.closePath();
+    ctx.fillStyle = '#c98a9a'; ctx.fill();
   }
-  const mist = ctx.createLinearGradient(0, 540, 0, 640);
-  mist.addColorStop(0, 'rgba(210,245,240,0)');
-  mist.addColorStop(0.6, 'rgba(210,245,240,.13)');
-  mist.addColorStop(1, 'rgba(210,245,240,0)');
-  ctx.fillStyle = mist;
-  ctx.fillRect(0, 540, ROOM_WIDTH, 100);
+  ctx.strokeStyle = PALETTE.cream; ctx.lineWidth = 2.4; ctx.lineCap = 'round';
+  for (const ex of [-54, -34]) {
+    ctx.beginPath(); ctx.arc(ex, -14, 6, Math.PI * 0.15, Math.PI * 0.85); ctx.stroke();
+  }
+  ctx.fillStyle = '#c98a9a';
+  ctx.beginPath();
+  ctx.moveTo(-47, -4); ctx.lineTo(-41, -4); ctx.lineTo(-44, 0);
+  ctx.closePath(); ctx.fill();
+  ctx.strokeStyle = 'rgba(243,229,195,0.75)'; ctx.lineWidth = 1.6;
+  for (const side of [-1, 1]) {
+    for (let i = 0; i < 3; i++) {
+      ctx.beginPath();
+      ctx.moveTo(-44 + side * 8, -2 + i * 3);
+      ctx.lineTo(-44 + side * 30, -6 + i * 5);
+      ctx.stroke();
+    }
+  }
+  // Front paws.
+  ctx.fillStyle = '#26262f';
+  ctx.beginPath(); ctx.ellipse(-30, 30, 17, 8, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(2, 31, 17, 8, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
 }
 
-export function drawGlasshouseRoom(ctx, state, timeSeconds = 0) {
-  const rand = seededRandom(20261222);
-  drawNightSkyAndDome(ctx, rand);
-  drawBrickBackWallAndFloor(ctx, rand);
-  drawHangingLamp(ctx, 330, 118, Math.sin(timeSeconds * 0.8) * 5);
-  drawHangingLamp(ctx, 930, 104, Math.cos(timeSeconds * 0.7) * 5);
-  drawPlantCluster(ctx, rand, 70, 640, 1.25, 26);
-  drawPlantCluster(ctx, rand, 1216, 646, 1.2, 24);
-  drawPlantCluster(ctx, rand, 500, 626, 0.8, 14);
-  drawPlantCluster(ctx, rand, 18, 724, 1.5, 18);
-  drawPlantCluster(ctx, rand, 1268, 724, 1.5, 18);
-  drawSeedCabinet(ctx, state);
-  drawBloomChartPoster(ctx);
-  drawPottingBench(ctx, state, rand);
-  drawFireflyJars(ctx, state, rand, timeSeconds);
-  drawFountainAndStatue(ctx, state, timeSeconds);
-  drawMoonflower(ctx, state, rand);
-  drawKeypadBox(ctx, state);
-  drawArchedDoor(ctx, state);
-  drawFirefliesAndMist(ctx, rand, timeSeconds, state.moonflowerBloomed);
-  // Gentle vignette for unease at the edges.
-  const vignette = ctx.createRadialGradient(640, 360, 330, 640, 360, 780);
-  vignette.addColorStop(0, 'rgba(0,0,0,0)');
-  vignette.addColorStop(1, 'rgba(2,10,14,.52)');
-  ctx.fillStyle = vignette;
-  ctx.fillRect(0, 0, ROOM_WIDTH, ROOM_HEIGHT);
-}
-
-export function hotspotAtPoint(x, y) {
-  return ROOM_HOTSPOTS.find((spot) => x >= spot.x && x <= spot.x + spot.w
-    && y >= spot.y && y <= spot.y + spot.h) || null;
+function drawDustMotes(ctx, now) {
+  ctx.save();
+  ctx.fillStyle = 'rgba(255,233,176,0.5)';
+  for (let i = 0; i < 26; i++) {
+    const x = (i * 173 + Math.sin(now / 2400 + i) * 26 + 1280) % 1280;
+    const y = 110 + ((i * 97 + now / 90) % 430);
+    ctx.beginPath(); ctx.arc(x, y, 1.7, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.restore();
 }

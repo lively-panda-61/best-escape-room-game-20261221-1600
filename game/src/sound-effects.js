@@ -1,43 +1,115 @@
-// Tiny synthesized WebAudio sounds: clicks, dial turns, unlock chimes and
-// the escape arpeggio. No audio files, created lazily on first interaction.
-let audioContext = null;
-let muted = false;
+// sound-effects.js — every sound is synthesized with WebAudio: clicks, the
+// padlock snap, keypad beeps, the cat's purr, and the Peacock Waltz itself,
+// whose four melody notes are the safe code sung aloud.
 
-export function setSoundMuted(nextMuted) {
-  muted = nextMuted;
-  return muted;
-}
+export function createSoundEngine() {
+  let ctx = null;
+  let enabled = true;
+  let waltzTimer = null;
 
-export function isSoundMuted() {
-  return muted;
-}
-
-function ensureContext() {
-  if (!audioContext && typeof window !== 'undefined' && window.AudioContext) {
-    audioContext = new window.AudioContext();
+  function ensureContext() {
+    if (!ctx) {
+      const AudioCtor = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtor) return null;
+      ctx = new AudioCtor();
+    }
+    if (ctx.state === 'suspended') ctx.resume();
+    return ctx;
   }
-  if (audioContext && audioContext.state === 'suspended') audioContext.resume();
-  return audioContext;
-}
 
-function tone(frequency, startOffset, duration, type = 'sine', gainValue = 0.12) {
-  const ctx = ensureContext();
-  if (!ctx || muted) return;
-  const oscillator = ctx.createOscillator();
-  const gain = ctx.createGain();
-  const start = ctx.currentTime + startOffset;
-  oscillator.type = type;
-  oscillator.frequency.setValueAtTime(frequency, start);
-  gain.gain.setValueAtTime(gainValue, start);
-  gain.gain.exponentialRampToValueAtTime(0.0001, start + duration);
-  oscillator.connect(gain).connect(ctx.destination);
-  oscillator.start(start);
-  oscillator.stop(start + duration + 0.02);
-}
+  function tone(freq, startIn, duration, type = 'sine', volume = 0.16) {
+    const audio = ensureContext();
+    if (!audio || !enabled) return;
+    const t0 = audio.currentTime + startIn;
+    const osc = audio.createOscillator();
+    const gain = audio.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, t0);
+    gain.gain.setValueAtTime(0, t0);
+    gain.gain.linearRampToValueAtTime(volume, t0 + 0.015);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t0 + duration);
+    osc.connect(gain).connect(audio.destination);
+    osc.start(t0);
+    osc.stop(t0 + duration + 0.05);
+  }
 
-export function playClickSound() { tone(660, 0, 0.07, 'triangle', 0.08); }
-export function playDialTurnSound() { tone(340, 0, 0.09, 'square', 0.05); tone(510, 0.05, 0.08, 'square', 0.04); }
-export function playWrongSound() { tone(180, 0, 0.22, 'sawtooth', 0.06); tone(150, 0.1, 0.26, 'sawtooth', 0.05); }
-export function playUnlockSound() { [523, 659, 784].forEach((f, i) => tone(f, i * 0.09, 0.34, 'sine', 0.12)); }
-export function playBloomSound() { [392, 587, 880, 1175].forEach((f, i) => tone(f, i * 0.11, 0.42, 'triangle', 0.1)); }
-export function playEscapeSound() { [523, 659, 784, 1047, 1319].forEach((f, i) => tone(f, i * 0.13, 0.6, 'sine', 0.13)); }
+  function noiseBurst(startIn, duration, volume = 0.12) {
+    const audio = ensureContext();
+    if (!audio || !enabled) return;
+    const t0 = audio.currentTime + startIn;
+    const buffer = audio.createBuffer(1, audio.sampleRate * duration, audio.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < data.length; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / data.length);
+    const source = audio.createBufferSource();
+    source.buffer = buffer;
+    const gain = audio.createGain();
+    gain.gain.value = volume;
+    const filter = audio.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = 900;
+    source.connect(filter).connect(gain).connect(audio.destination);
+    source.start(t0);
+  }
+
+  // The waltz: a lilting 3/4 loop whose downbeats sing 1 · 1 · 4 · 5.
+  const WALTZ = [
+    [523.25, 659.25, 783.99], // C E G — "one"
+    [523.25, 659.25, 783.99], // C E G — "one"
+    [698.46, 880.0, 1046.5], //  F A C — "four"
+    [783.99, 987.77, 1174.66], // G B D — "five"
+  ];
+
+  function playWaltzBar(bar) {
+    const notes = WALTZ[bar % WALTZ.length];
+    tone(notes[0] / 2, 0, 0.62, 'triangle', 0.14);
+    tone(notes[0], 0, 0.58, 'sine', 0.15);
+    tone(notes[1], 0.34, 0.4, 'sine', 0.1);
+    tone(notes[2], 0.68, 0.4, 'sine', 0.1);
+    noiseBurst(0, 0.05, 0.02); // gramophone crackle
+  }
+
+  return {
+    get enabled() { return enabled; },
+    toggle() {
+      enabled = !enabled;
+      if (!enabled) this.stopWaltz();
+      return enabled;
+    },
+    unlockAudio() { ensureContext(); },
+    play(event) {
+      if (!enabled) return;
+      switch (event) {
+        case 'click': tone(660, 0, 0.07, 'triangle', 0.08); break;
+        case 'tick': tone(920, 0, 0.05, 'square', 0.045); break;
+        case 'beep': tone(1244, 0, 0.11, 'sine', 0.11); break;
+        case 'panel-open': tone(440, 0, 0.12, 'triangle', 0.09); tone(660, 0.07, 0.12, 'triangle', 0.09); break;
+        case 'denied': tone(196, 0, 0.2, 'sawtooth', 0.07); tone(185, 0.12, 0.24, 'sawtooth', 0.07); break;
+        case 'unlock':
+          noiseBurst(0, 0.09, 0.16);
+          tone(784, 0.05, 0.22, 'triangle', 0.14);
+          tone(1046.5, 0.16, 0.34, 'triangle', 0.14);
+          break;
+        case 'reveal': tone(880, 0, 0.2, 'sine', 0.11); tone(1318.5, 0.12, 0.3, 'sine', 0.11); break;
+        case 'purr':
+          for (let i = 0; i < 6; i++) tone(58, i * 0.13, 0.11, 'sine', 0.2);
+          break;
+        case 'escape':
+          [523.25, 659.25, 783.99, 1046.5, 1318.5].forEach((f, i) =>
+            tone(f, i * 0.14, 0.5, 'triangle', 0.15));
+          break;
+        case 'reset': tone(392, 0, 0.14, 'triangle', 0.09); break;
+        default: break;
+      }
+    },
+    startWaltz() {
+      if (!enabled || waltzTimer) return;
+      let bar = 0;
+      playWaltzBar(bar++);
+      waltzTimer = setInterval(() => playWaltzBar(bar++), 1360);
+    },
+    stopWaltz() {
+      if (waltzTimer) clearInterval(waltzTimer);
+      waltzTimer = null;
+    },
+  };
+}
